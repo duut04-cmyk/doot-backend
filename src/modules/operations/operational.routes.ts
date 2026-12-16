@@ -32,6 +32,7 @@ import {
   trackingController,
   type TrackingController,
 } from "../tracking/tracking.controller.js";
+import { trackingHistoryQuerySchema } from "../tracking/tracking.schema.js";
 
 type AuthenticateMiddleware = (
   req: Request,
@@ -74,7 +75,10 @@ export function createOperationalRouter(options?: {
   router.get(
     "/:id/tracking/history",
     auth,
-    validateRequest({ params: deliveryIdParamsSchema }),
+    validateRequest({
+      params: deliveryIdParamsSchema,
+      query: trackingHistoryQuerySchema,
+    }),
     tracking.getHistory,
   );
 
@@ -220,7 +224,10 @@ export function createAdminOperationalRouter(options?: {
 
   router.get(
     "/:id/tracking/history",
-    validateRequest({ params: deliveryIdParamsSchema }),
+    validateRequest({
+      params: deliveryIdParamsSchema,
+      query: trackingHistoryQuerySchema,
+    }),
     tracking.getHistory,
   );
 

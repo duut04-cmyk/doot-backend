@@ -19,15 +19,31 @@ import type { AuthController } from "./modules/auth/auth.controller.js";
 import type { DeliveryController } from "./modules/delivery/delivery.controller.js";
 import { createApiV1Router } from "./routes/index.js";
 
+export function resolveSwaggerExposure(
+  options?: { exposeSwagger?: boolean },
+  nodeEnv: string = env.NODE_ENV,
+): boolean {
+  // Swagger is always disabled in production, even if an explicit option asks
+  // for it, to avoid exposing API documentation on production hosts.
+  if (nodeEnv === "production") {
+    return false;
+  }
+  return options?.exposeSwagger ?? true;
+}
+
 export function createApp(options?: {
   authController?: AuthController;
   deliveryController?: DeliveryController;
-  /** When false, Swagger UI is not mounted. Enabled by default; pass `exposeSwagger: false` to disable. */
+  /** When false, Swagger UI is not mounted. Enabled outside production by default. */
   exposeSwagger?: boolean;
 }) {
   const app = express();
 
   app.disable("x-powered-by");
+  app.set(
+    "trust proxy",
+    env.TRUST_PROXY_HOPS > 0 ? env.TRUST_PROXY_HOPS : false,
+  );
 
   app.use(helmet());
   app.use(
@@ -59,8 +75,7 @@ export function createApp(options?: {
     );
   }
 
-  const exposeSwagger = options?.exposeSwagger ?? true;
-  if (exposeSwagger) {
+  if (resolveSwaggerExposure(options)) {
     const openApiDocument = buildOpenApiDocument();
     app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   }

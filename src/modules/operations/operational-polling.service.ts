@@ -99,8 +99,8 @@ export class OperationalPollingService {
       return;
     }
 
-    const release = await this.lock.tryAcquire(candidate.deliveryId);
-    if (!release) {
+    const lease = await this.lock.tryAcquire(candidate.deliveryId);
+    if (!lease) {
       logger.debug(
         { requestId, deliveryId: candidate.deliveryId },
         "operational_polling.delivery_skipped_locked",
@@ -123,7 +123,7 @@ export class OperationalPollingService {
         );
       }
     } finally {
-      await release();
+      await lease.release();
     }
   }
 

@@ -2,6 +2,10 @@ import type { NextFunction, Request, Response } from "express";
 import { AppError } from "../../core/errors/app-error.js";
 import { ErrorCodes } from "../../core/errors/error-codes.js";
 import type { ConfirmDeliveryParams } from "../booking/booking.schema.js";
+import {
+  trackingHistoryQuerySchema,
+  type TrackingHistoryQuery,
+} from "./tracking.schema.js";
 import { trackingService, type TrackingService } from "./tracking.service.js";
 
 function requireUser(req: Request) {
@@ -44,14 +48,15 @@ export class TrackingController {
     try {
       const user = requireUser(req);
       const params = req.params as unknown as ConfirmDeliveryParams;
-      const page = Number(req.query.page ?? 1);
-      const limit = Number(req.query.limit ?? 20);
+      const query = trackingHistoryQuerySchema.parse(
+        req.query as Partial<TrackingHistoryQuery>,
+      );
       const result = await this.service.getHistory({
         deliveryId: params.id,
         userId: user.id,
         role: user.role,
-        page,
-        limit,
+        page: query.page,
+        limit: query.limit,
       });
       res.status(200).json(result);
     } catch (error) {
