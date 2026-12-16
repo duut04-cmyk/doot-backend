@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   EmailVerificationOtp,
   OAuthAccount,
@@ -6,6 +7,8 @@ import type {
   PasswordResetOtp,
   PasswordResetVerificationToken,
   Prisma,
+  RefreshRotation,
+  RefreshSession,
   RefreshToken,
   User,
   UserRole,
@@ -24,18 +27,76 @@ import type {
   UpdateUserData,
 } from "../../src/modules/auth/auth.types.js";
 
+const transactionContext = new AsyncLocalStorage<{
+  mutations: number;
+  releaseLocks: Array<() => void>;
+}>();
+
 export class InMemoryAuthRepository implements IAuthRepository {
+  protected transactionMutation(): void {
+    const context = transactionContext.getStore();
+    if (context) {
+      context.mutations += 1;
+    }
+  }
+
   users: User[] = [];
   otps: EmailVerificationOtp[] = [];
   refreshTokens: RefreshToken[] = [];
+  refreshSessions: RefreshSession[] = [];
+  refreshRotations: RefreshRotation[] = [];
   passwordResetOtps: PasswordResetOtp[] = [];
   passwordResetVerificationTokens: PasswordResetVerificationToken[] = [];
   oauthAccounts: OAuthAccount[] = [];
 
+  private readonly sessionLockTails = new Map<string, Promise<void>>();
+
+  private async acquireSessionLock(id: string): Promise<() => void> {
+    const previous = this.sessionLockTails.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.sessionLockTails.set(
+      id,
+      previous.then(() => current),
+    );
+    await previous;
+    return () => {
+      release();
+    };
+  }
+
   async withTransaction<T>(
     fn: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
-    return fn({} as Prisma.TransactionClient);
+    const snapshot = {
+      users: this.users.map((item) => ({ ...item })),
+      refreshTokens: this.refreshTokens.map((item) => ({ ...item })),
+      refreshSessions: this.refreshSessions.map((item) => ({ ...item })),
+      refreshRotations: this.refreshRotations.map((item) => ({ ...item })),
+    };
+    const context = { mutations: 0, releaseLocks: [] as Array<() => void> };
+    try {
+      return await transactionContext.run(context, () =>
+        fn({} as Prisma.TransactionClient),
+      );
+    } catch (error) {
+      // Emulate PostgreSQL transaction rollback for mutations made by this
+      // transaction. A concurrent transaction that mutated nothing (for
+      // example a claim-loser conflict) must not restore stale snapshots.
+      if (context.mutations > 0) {
+        this.users = snapshot.users;
+        this.refreshTokens = snapshot.refreshTokens;
+        this.refreshSessions = snapshot.refreshSessions;
+        this.refreshRotations = snapshot.refreshRotations;
+      }
+      throw error;
+    } finally {
+      for (const release of context.releaseLocks) {
+        release();
+      }
+    }
   }
 
   async findUserByEmail(email: string): Promise<User | null> {
@@ -66,6 +127,11 @@ export class InMemoryAuthRepository implements IAuthRepository {
   }
 
   async createUser(data: CreateUserData): Promise<User> {
+    if (this.users.some((user) => user.email === data.email)) {
+      throw Object.assign(new Error("Unique constraint failed on email"), {
+        code: "P2002",
+      });
+    }
     const now = new Date();
     const user: User = {
       id: randomUUID(),
@@ -157,6 +223,17 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return otp;
   }
 
+  async claimVerificationOtp(
+    otpId: string,
+  ): Promise<EmailVerificationOtp | null> {
+    const otp = this.otps.find((item) => item.id === otpId);
+    if (!otp || otp.usedAt !== null || otp.expiresAt.getTime() <= Date.now()) {
+      return null;
+    }
+    otp.usedAt = new Date();
+    return otp;
+  }
+
   async incrementVerificationOtpAttempts(
     otpId: string,
   ): Promise<EmailVerificationOtp> {
@@ -169,9 +246,14 @@ export class InMemoryAuthRepository implements IAuthRepository {
   }
 
   async createRefreshToken(data: CreateRefreshTokenData): Promise<RefreshToken> {
+    if (this.refreshTokens.some((token) => token.tokenHash === data.tokenHash)) {
+      throw new Error("Unique constraint failed on tokenHash");
+    }
+    this.transactionMutation();
     const token: RefreshToken = {
       id: randomUUID(),
       userId: data.userId,
+      familyId: data.familyId,
       tokenHash: data.tokenHash,
       expiresAt: data.expiresAt,
       revokedAt: null,
@@ -189,21 +271,162 @@ export class InMemoryAuthRepository implements IAuthRepository {
     );
   }
 
+  async claimRefreshToken(tokenId: string): Promise<RefreshToken | null> {
+    const token = this.refreshTokens.find((item) => item.id === tokenId);
+    if (
+      !token ||
+      token.revokedAt !== null ||
+      token.expiresAt.getTime() <= Date.now()
+    ) {
+      return null;
+    }
+    this.transactionMutation();
+    token.revokedAt = new Date();
+    return token;
+  }
+
   async revokeRefreshToken(tokenId: string): Promise<RefreshToken> {
     const token = this.refreshTokens.find((item) => item.id === tokenId);
     if (!token) {
       throw new Error("Refresh token not found");
     }
+    this.transactionMutation();
     token.revokedAt = new Date();
     return token;
+  }
+
+  async revokeRefreshTokenFamily(familyId: string): Promise<void> {
+    const now = new Date();
+    for (const token of this.refreshTokens) {
+      if (token.familyId === familyId && token.revokedAt === null) {
+        this.transactionMutation();
+        token.revokedAt = now;
+      }
+    }
   }
 
   async revokeAllRefreshTokens(userId: string): Promise<void> {
     const now = new Date();
     for (const token of this.refreshTokens) {
       if (token.userId === userId && token.revokedAt === null) {
+        this.transactionMutation();
         token.revokedAt = now;
       }
+    }
+  }
+
+  async createRefreshSession(data: {
+    id: string;
+    userId: string;
+  }): Promise<RefreshSession> {
+    if (this.refreshSessions.some((session) => session.id === data.id)) {
+      throw Object.assign(new Error("Unique constraint failed on id"), {
+        code: "P2002",
+      });
+    }
+    this.transactionMutation();
+    const now = new Date();
+    const session: RefreshSession = {
+      id: data.id,
+      userId: data.userId,
+      revokedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.refreshSessions.push(session);
+    return session;
+  }
+
+  async findRefreshSessionById(
+    id: string,
+  ): Promise<RefreshSession | null> {
+    return this.refreshSessions.find((session) => session.id === id) ?? null;
+  }
+
+  async lockRefreshSessionForUpdate(
+    id: string,
+  ): Promise<RefreshSession | null> {
+    const context = transactionContext.getStore();
+    if (context) {
+      const release = await this.acquireSessionLock(id);
+      context.releaseLocks.push(release);
+    }
+    return this.findRefreshSessionById(id);
+  }
+
+  async revokeRefreshSession(id: string): Promise<void> {
+    const session = this.refreshSessions.find((item) => item.id === id);
+    if (session && session.revokedAt === null) {
+      this.transactionMutation();
+      session.revokedAt = new Date();
+      session.updatedAt = new Date();
+    }
+  }
+
+  async revokeAllRefreshSessions(userId: string): Promise<void> {
+    const now = new Date();
+    for (const session of this.refreshSessions) {
+      if (session.userId === userId && session.revokedAt === null) {
+        this.transactionMutation();
+        session.revokedAt = now;
+        session.updatedAt = now;
+      }
+    }
+  }
+
+  async createRefreshRotation(data: {
+    tokenHash: string;
+    familyId: string;
+    expiresAt: Date;
+  }): Promise<RefreshRotation> {
+    if (
+      this.refreshRotations.some((rotation) => rotation.tokenHash === data.tokenHash)
+    ) {
+      throw Object.assign(new Error("Unique constraint failed on tokenHash"), {
+        code: "P2002",
+      });
+    }
+    this.transactionMutation();
+    const now = new Date();
+    const rotation: RefreshRotation = {
+      tokenHash: data.tokenHash,
+      familyId: data.familyId,
+      status: "ROTATED",
+      expiresAt: data.expiresAt,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.refreshRotations.push(rotation);
+    return rotation;
+  }
+
+  async findRefreshRotationByTokenHash(
+    tokenHash: string,
+  ): Promise<RefreshRotation | null> {
+    return (
+      this.refreshRotations.find(
+        (rotation) => rotation.tokenHash === tokenHash,
+      ) ?? null
+    );
+  }
+
+  async deleteRefreshRotationsForFamily(familyId: string): Promise<void> {
+    const next = this.refreshRotations.filter(
+      (rotation) => rotation.familyId !== familyId,
+    );
+    if (next.length !== this.refreshRotations.length) {
+      this.transactionMutation();
+      this.refreshRotations = next;
+    }
+  }
+
+  async cleanupExpiredRefreshRotations(now: Date): Promise<void> {
+    const next = this.refreshRotations.filter(
+      (rotation) => rotation.expiresAt.getTime() >= now.getTime(),
+    );
+    if (next.length !== this.refreshRotations.length) {
+      this.transactionMutation();
+      this.refreshRotations = next;
     }
   }
 

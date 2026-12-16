@@ -40,6 +40,19 @@ export function createAuthenticateMiddleware(
       }
 
       const payload = verifyAccessToken(rawToken);
+      if (payload.sid) {
+        const session = await repository.findRefreshSessionById(payload.sid);
+        if (
+          !session ||
+          session.revokedAt !== null ||
+          session.userId !== payload.sub
+        ) {
+          throw new AppError("Invalid or expired access token.", {
+            statusCode: 401,
+            code: ErrorCodes.INVALID_ACCESS_TOKEN,
+          });
+        }
+      }
       const user = await repository.findAuthenticatedUserById(payload.sub);
 
       if (!user) {
