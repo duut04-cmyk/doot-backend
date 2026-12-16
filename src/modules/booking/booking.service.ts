@@ -1,4 +1,4 @@
-import type { UserRole } from "@prisma/client";
+import { Prisma, type UserRole } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../core/errors/app-error.js";
 import { ErrorCodes } from "../../core/errors/error-codes.js";
@@ -742,7 +742,19 @@ export class BookingService {
         deliveryId: input.deliveryId,
         responsePayload: response,
       });
-    } catch {
+    } catch (error) {
+      const target = error instanceof Prisma.PrismaClientKnownRequestError
+        ? error.meta?.target
+        : undefined;
+      const isUniqueKeyViolation =
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002" &&
+        (Array.isArray(target)
+          ? target.includes("key")
+          : typeof target === "string" && target.includes("key"));
+      if (!isUniqueKeyViolation) {
+        throw error;
+      }
       const existing = await this.bookingRepo.findConfirmIdempotency(
         input.userId,
         input.idempotencyKey,

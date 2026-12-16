@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma, ProviderBookingStatus } from "@prisma/client";
+import { Prisma, type ProviderBookingStatus } from "@prisma/client";
 import type {
   BookingConfirmResponsePayload,
   ProviderBookingDto,
@@ -200,7 +200,14 @@ export class InMemoryBookingRepository implements IBookingRepository {
   }): Promise<void> {
     const existing = await this.findConfirmIdempotency(input.customerId, input.key);
     if (existing) {
-      throw new Error("Idempotency key already exists.");
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Unique constraint failed on the fields: (`customerId`,`key`)",
+        {
+          code: "P2002",
+          clientVersion: "test",
+          meta: { target: ["customerId", "key"] },
+        },
+      );
     }
     this.idempotency.push(input);
   }
