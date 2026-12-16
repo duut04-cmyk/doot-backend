@@ -25,6 +25,16 @@ const envSchema = z
     PORT: z.coerce.number().int().positive().default(5000),
     APP_NAME: z.preprocess(emptyToUndefined, z.string().min(1).default("Doot")),
 
+    /**
+     * Number of trusted reverse-proxy hops in front of the API. Must match the
+     * actual hosting topology (default 1 for a single managed proxy such as Render).
+     * Never trust arbitrary client-supplied X-Forwarded-For chains.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(1),
+
+    /** Redis connection for distributed rate limiting across backend instances. */
+    REDIS_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+
     DATABASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
     DIRECT_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
 
@@ -148,6 +158,38 @@ const envSchema = z
     OPERATIONAL_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
 
     OPERATIONAL_POLL_BATCH_SIZE: z.coerce.number().int().positive().default(50),
+
+    /** Periodic reconciliation sweep for PENDING (ambiguous) refunds. */
+    REFUND_RECONCILIATION_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+    REFUND_RECONCILIATION_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60_000),
+    REFUND_RECONCILIATION_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(25)
+      .default(20),
+    REFUND_RECONCILIATION_RETRY_BASE_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60_000),
+    REFUND_RECONCILIATION_RETRY_MAX_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(3_600_000),
+    REFUND_RECONCILIATION_JOB_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(900_000),
 
     /** Customer track-page happy-path simulator (MOCK bookings only; never use in production). */
     ENABLE_DEV_DELIVERY_SIMULATE: z

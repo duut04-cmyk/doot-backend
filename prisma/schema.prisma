@@ -29,6 +29,11 @@ enum OAuthProvider {
   GOOGLE
 }
 
+enum RefreshRotationStatus {
+  ROTATED
+  INVALIDATED
+}
+
 enum DeliveryStatus {
   CREATED
   ORCHESTRATING
@@ -193,7 +198,9 @@ model PasswordResetVerificationToken {
 model RefreshToken {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @db.Uuid
-  tokenHash String
+  /// Rotation family: one login session; reuse detection revokes the family.
+  familyId  String    @db.Uuid
+  tokenHash String    @unique
   expiresAt DateTime
   revokedAt DateTime?
   createdAt DateTime  @default(now())
@@ -201,8 +208,37 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([familyId])
   @@index([expiresAt])
   @@index([revokedAt])
+}
+
+/// One login session family. Row-locked by refresh/logout transactions so a
+/// rotation and logout cannot interleave, and revoked access tokens with a
+/// matching `sid` claim fail authentication immediately.
+model RefreshSession {
+  id        String    @id @db.Uuid
+  userId    String    @db.Uuid
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([revokedAt])
+}
+
+/// Short-lived coordination/audit marker for a consumed refresh token. It never
+/// stores credentials and is written atomically in the rotation transaction.
+model RefreshRotation {
+  tokenHash String                @id
+  familyId  String                @db.Uuid
+  status    RefreshRotationStatus @default(ROTATED)
+  expiresAt DateTime
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+
+  @@index([familyId])
+  @@index([expiresAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -969,6 +1005,27 @@ model DeliveryOtp {
   @@index([expiresAt])
 }
 
+/// Cross-instance lease claim for operational polling (unique per delivery).
+/// Replaces session-scoped advisory locks; expired claims are reclaimed.
+model OperationalPollingClaim {
+  deliveryId String   @id @db.Uuid
+  claimToken String
+  claimedAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@index([expiresAt])
+}
+
+/// Cross-instance lease claim for scheduled background jobs (one per jobName).
+model ScheduledJobClaim {
+  jobName    String   @id
+  claimToken String
+  claimedAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@index([expiresAt])
+}
+
 model DeliveryTrackingPoint {
   id                String              @id @default(uuid()) @db.Uuid
   deliveryId        String              @db.Uuid
@@ -1153,6 +1210,13 @@ model Refund {
   idempotencyKey         String        @unique
   requestedAt            DateTime      @default(now())
   processedAt            DateTime?
+  /// Audit trail for reconciliation: last definitive/ambiguous gateway outcome.
+  failureCode            String?
+  failureMessage         String?
+  reconciliationAttempts Int           @default(0)
+  lastReconciledAt       DateTime?
+  /// Next eligible reconciliation attempt (backoff); null means due now.
+  nextReconciliationAt   DateTime?
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
 
@@ -1162,6 +1226,8 @@ model Refund {
   @@index([paymentId])
   @@index([deliveryId])
   @@index([status])
+  @@index([status, updatedAt])
+  @@index([status, nextReconciliationAt])
 }
 
 model LedgerEntry {
