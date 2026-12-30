@@ -10,9 +10,7 @@ import { resolveTrustedProviderBaseUrl } from "./provider.adapter-urls.js";
 import type { ProviderRuntimeConfig } from "./provider-config.types.js";
 
 export class ProviderConfigResolver {
-  constructor(
-    private readonly repository: IProviderRepository = providerRepository,
-  ) {}
+  constructor(private readonly repository: IProviderRepository = providerRepository) {}
 
   async resolveById(providerId: string): Promise<ProviderRuntimeConfig> {
     const withRelations = await this.repository.findById(providerId);
@@ -37,9 +35,7 @@ export class ProviderConfigResolver {
   }
 
   private buildRuntimeConfig(
-    withRelations: NonNullable<
-      Awaited<ReturnType<IProviderRepository["findById"]>>
-    >,
+    withRelations: NonNullable<Awaited<ReturnType<IProviderRepository["findById"]>>>,
   ): ProviderRuntimeConfig {
     const credentials: Partial<Record<ProviderCredentialField, string>> = {};
     for (const record of withRelations.credentials) {

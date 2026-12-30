@@ -86,14 +86,14 @@ describe("admin-panel BFF handler consistency", () => {
   it("customer detail handler forwards validated UUID path", async () => {
     const fetch = vi
       .fn()
-      .mockResolvedValue(jsonResponse({ success: true, data: { id: VALID_CUSTOMER_ID } }));
+      .mockResolvedValue(
+        jsonResponse({ success: true, data: { id: VALID_CUSTOMER_ID } }),
+      );
     const response = await handleCustomerDetailGet(VALID_CUSTOMER_ID, {
       fetch,
       parse: parseBackendJson,
     });
     expect(response.status).toBe(200);
-    expect(fetch).toHaveBeenCalledWith(
-      `/api/v1/admin/customers/${VALID_CUSTOMER_ID}`,
-    );
+    expect(fetch).toHaveBeenCalledWith(`/api/v1/admin/customers/${VALID_CUSTOMER_ID}`);
   });
 });

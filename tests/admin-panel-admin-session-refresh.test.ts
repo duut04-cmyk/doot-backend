@@ -236,11 +236,11 @@ describe("admin-panel refresh-token session flow", () => {
       },
     }));
 
-    const response = await proxyBackendJsonGet(
-      "/api/v1/admin/customers",
-      "Failed.",
-      { fetch, parse: parseBackendJson, refreshSession },
-    );
+    const response = await proxyBackendJsonGet("/api/v1/admin/customers", "Failed.", {
+      fetch,
+      parse: parseBackendJson,
+      refreshSession,
+    });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data: { items: [1] } });
@@ -278,11 +278,11 @@ describe("admin-panel refresh-token session flow", () => {
       },
     }));
 
-    const response = await proxyBackendJsonGet(
-      "/api/v1/admin/customers",
-      "Failed.",
-      { fetch, parse: parseBackendJson, refreshSession },
-    );
+    const response = await proxyBackendJsonGet("/api/v1/admin/customers", "Failed.", {
+      fetch,
+      parse: parseBackendJson,
+      refreshSession,
+    });
 
     expect(response.status).toBe(401);
     expect(refreshSession).toHaveBeenCalledTimes(1);
@@ -322,11 +322,11 @@ describe("admin-panel refresh-token session flow", () => {
       },
     }));
 
-    const response = await proxyBackendJsonGet(
-      "/api/v1/admin/customers",
-      "Failed.",
-      { fetch, parse: parseBackendJson, refreshSession },
-    );
+    const response = await proxyBackendJsonGet("/api/v1/admin/customers", "Failed.", {
+      fetch,
+      parse: parseBackendJson,
+      refreshSession,
+    });
 
     expect(response.status).toBe(401);
     const cookies = setCookieHeader(response);
@@ -337,12 +337,14 @@ describe("admin-panel refresh-token session flow", () => {
   });
 
   it("old refresh-token replay through the BFF clears cookies and returns no rotated credentials", async () => {
-    const backendFetch = vi.fn().mockResolvedValue(
-      jsonResponse(
-        { success: false, error: { code: "TOKEN_EXPIRED", message: "Expired" } },
-        401,
-      ),
-    );
+    const backendFetch = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(
+          { success: false, error: { code: "TOKEN_EXPIRED", message: "Expired" } },
+          401,
+        ),
+      );
     const refreshFetch = vi.fn().mockResolvedValue(
       jsonResponse(
         {
@@ -356,20 +358,16 @@ describe("admin-panel refresh-token session flow", () => {
       ),
     );
 
-    const response = await proxyBackendJsonGet(
-      "/api/v1/admin/customers",
-      "Failed.",
-      {
-        fetch: backendFetch,
-        parse: parseBackendJson,
-        refreshSession: () =>
-          refreshAdminSessionWithToken({
-            refreshToken: "consumed-token",
-            backendApiUrl: "http://backend.test",
-            fetchImpl: refreshFetch,
-          }),
-      },
-    );
+    const response = await proxyBackendJsonGet("/api/v1/admin/customers", "Failed.", {
+      fetch: backendFetch,
+      parse: parseBackendJson,
+      refreshSession: () =>
+        refreshAdminSessionWithToken({
+          refreshToken: "consumed-token",
+          backendApiUrl: "http://backend.test",
+          fetchImpl: refreshFetch,
+        }),
+    });
 
     expect(response.status).toBe(401);
     expect(refreshFetch).toHaveBeenCalledTimes(1);
@@ -383,12 +381,14 @@ describe("admin-panel refresh-token session flow", () => {
   });
 
   it("clears both cookies on invalid refresh and returns 503 without clearing on unavailable refresh", async () => {
-    const invalidFetch = vi.fn().mockResolvedValue(
-      jsonResponse(
-        { success: false, error: { code: "TOKEN_EXPIRED", message: "Expired" } },
-        401,
-      ),
-    );
+    const invalidFetch = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(
+          { success: false, error: { code: "TOKEN_EXPIRED", message: "Expired" } },
+          401,
+        ),
+      );
     const invalidResponse = await proxyBackendJsonGet(
       "/api/v1/admin/customers",
       "Failed.",
@@ -399,9 +399,7 @@ describe("admin-panel refresh-token session flow", () => {
       },
     );
     expect(invalidResponse.status).toBe(401);
-    expect(setCookieHeader(invalidResponse)).toContain(
-      `${REFRESH_TOKEN_COOKIE}=;`,
-    );
+    expect(setCookieHeader(invalidResponse)).toContain(`${REFRESH_TOKEN_COOKIE}=;`);
 
     const unavailableResponse = await proxyBackendJsonGet(
       "/api/v1/admin/customers",
@@ -425,18 +423,20 @@ describe("admin-panel refresh-token session flow", () => {
   });
 
   it("does not refresh on 403 permission failures", async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      jsonResponse(
-        { success: false, error: { code: "FORBIDDEN", message: "No access" } },
-        403,
-      ),
-    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(
+          { success: false, error: { code: "FORBIDDEN", message: "No access" } },
+          403,
+        ),
+      );
     const refreshSession = vi.fn();
-    const response = await proxyBackendJsonGet(
-      "/api/v1/admin/customers",
-      "Failed.",
-      { fetch, parse: parseBackendJson, refreshSession },
-    );
+    const response = await proxyBackendJsonGet("/api/v1/admin/customers", "Failed.", {
+      fetch,
+      parse: parseBackendJson,
+      refreshSession,
+    });
     expect(response.status).toBe(403);
     expect(refreshSession).not.toHaveBeenCalled();
   });
@@ -483,9 +483,7 @@ describe("admin-panel refresh-token session flow", () => {
       parse: parseBackendJson,
     });
     expect(nonAdminResponse.status).toBe(403);
-    expect(setCookieHeader(nonAdminResponse)).toContain(
-      `${ACCESS_TOKEN_COOKIE}=;`,
-    );
+    expect(setCookieHeader(nonAdminResponse)).toContain(`${ACCESS_TOKEN_COOKIE}=;`);
   });
 
   it("customer and provider handlers use shared proxy session-clearing", async () => {
@@ -499,18 +497,14 @@ describe("admin-panel refresh-token session flow", () => {
       { fetch: vi.fn().mockResolvedValue(unauthorized()), parse: parseBackendJson },
     );
     expect(customerResponse.status).toBe(401);
-    expect(setCookieHeader(customerResponse)).toContain(
-      `${ACCESS_TOKEN_COOKIE}=;`,
-    );
+    expect(setCookieHeader(customerResponse)).toContain(`${ACCESS_TOKEN_COOKIE}=;`);
 
     const providersResponse = await handleProvidersListGet({
       fetch: vi.fn().mockResolvedValue(unauthorized()),
       parse: parseBackendJson,
     });
     expect(providersResponse.status).toBe(401);
-    expect(setCookieHeader(providersResponse)).toContain(
-      `${REFRESH_TOKEN_COOKIE}=;`,
-    );
+    expect(setCookieHeader(providersResponse)).toContain(`${REFRESH_TOKEN_COOKIE}=;`);
   });
 });
 
@@ -551,9 +545,7 @@ describe("admin login/logout cookie lifecycle", () => {
         jsonResponse({ success: true, data: { user: { role: "ADMIN" } } }, 200),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const { POST } = await import(
-      "../../admin-panel/src/app/api/auth/login/route.ts"
-    );
+    const { POST } = await import("../../admin-panel/src/app/api/auth/login/route.ts");
     const response = await POST(
       new Request("http://localhost/api/auth/login", {
         method: "POST",
@@ -572,13 +564,9 @@ describe("admin login/logout cookie lifecycle", () => {
   });
 
   it("logout revokes refresh token server-side and clears both cookies", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ success: true }, 200));
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true }, 200));
     vi.stubGlobal("fetch", fetchMock);
-    const { POST } = await import(
-      "../../admin-panel/src/app/api/auth/logout/route.ts"
-    );
+    const { POST } = await import("../../admin-panel/src/app/api/auth/logout/route.ts");
     const response = await POST(
       new Request("http://localhost/api/auth/logout", {
         method: "POST",
@@ -608,9 +596,7 @@ describe("admin login/logout cookie lifecycle", () => {
   it("logout connection failure clears cookies and reports SERVER_LOGOUT_UNCONFIRMED", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("connection refused"));
     vi.stubGlobal("fetch", fetchMock);
-    const { POST } = await import(
-      "../../admin-panel/src/app/api/auth/logout/route.ts"
-    );
+    const { POST } = await import("../../admin-panel/src/app/api/auth/logout/route.ts");
     const response = await POST(
       new Request("http://localhost/api/auth/logout", {
         method: "POST",
@@ -640,9 +626,8 @@ describe("admin login/logout cookie lifecycle", () => {
           }),
       );
       vi.stubGlobal("fetch", fetchMock);
-      const { POST } = await import(
-        "../../admin-panel/src/app/api/auth/logout/route.ts"
-      );
+      const { POST } =
+        await import("../../admin-panel/src/app/api/auth/logout/route.ts");
       const pending = POST(
         new Request("http://localhost/api/auth/logout", {
           method: "POST",
@@ -669,13 +654,14 @@ describe("admin login/logout cookie lifecycle", () => {
   it.each([500, 503])(
     "logout backend HTTP %i clears cookies and reports SERVER_LOGOUT_UNCONFIRMED",
     async (status) => {
-      const fetchMock = vi.fn().mockResolvedValue(
-        jsonResponse({ success: false, error: { code: "INTERNAL_ERROR" } }, status),
-      );
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ success: false, error: { code: "INTERNAL_ERROR" } }, status),
+        );
       vi.stubGlobal("fetch", fetchMock);
-      const { POST } = await import(
-        "../../admin-panel/src/app/api/auth/logout/route.ts"
-      );
+      const { POST } =
+        await import("../../admin-panel/src/app/api/auth/logout/route.ts");
       const response = await POST(
         new Request("http://localhost/api/auth/logout", {
           method: "POST",
@@ -702,9 +688,7 @@ describe("admin login/logout cookie lifecycle", () => {
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const { POST } = await import(
-      "../../admin-panel/src/app/api/auth/logout/route.ts"
-    );
+    const { POST } = await import("../../admin-panel/src/app/api/auth/logout/route.ts");
     const response = await POST(
       new Request("http://localhost/api/auth/logout", {
         method: "POST",
@@ -728,9 +712,8 @@ describe("admin login/logout cookie lifecycle", () => {
     try {
       const fetchMock = vi.fn();
       vi.stubGlobal("fetch", fetchMock);
-      const { POST } = await import(
-        "../../admin-panel/src/app/api/auth/logout/route.ts"
-      );
+      const { POST } =
+        await import("../../admin-panel/src/app/api/auth/logout/route.ts");
       const response = await POST(
         new Request("http://localhost/api/auth/logout", {
           method: "POST",
@@ -803,10 +786,7 @@ describe("admin login/logout cookie lifecycle", () => {
     );
     await expect(submitAdminLogout()).resolves.toEqual({ success: true });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue(new Error("network down")),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
     await expect(submitAdminLogout()).resolves.toMatchObject({
       success: false,
       code: "SERVER_LOGOUT_UNCONFIRMED",

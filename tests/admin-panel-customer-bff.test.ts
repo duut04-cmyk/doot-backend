@@ -23,9 +23,8 @@ describe("admin-panel customer BFF helpers", () => {
 
 describe("admin-panel customer BFF route validation", () => {
   it("rejects invalid customer ids before calling the backend", async () => {
-    const { GET, PATCH } = await import(
-      "../../admin-panel/src/app/api/customers/[id]/route.ts"
-    );
+    const { GET, PATCH } =
+      await import("../../admin-panel/src/app/api/customers/[id]/route.ts");
     const context = {
       params: Promise.resolve({ id: "../../providers" }),
     };

@@ -10,9 +10,7 @@ let prisma: PrismaClient | null = null;
 
 function createPrismaClient(): PrismaClient {
   if (!env.DATABASE_URL) {
-    throw new Error(
-      "DATABASE_URL is required before initializing the Prisma client",
-    );
+    throw new Error("DATABASE_URL is required before initializing the Prisma client");
   }
 
   return new PrismaClient({

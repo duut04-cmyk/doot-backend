@@ -17,9 +17,7 @@ export class InMemoryDriverRepository implements IDriverRepository {
   ): Promise<DriverAssignmentDto | null> {
     return (
       this.assignments
-        .filter(
-          (item) => item.deliveryId === deliveryId && item.status === "ASSIGNED",
-        )
+        .filter((item) => item.deliveryId === deliveryId && item.status === "ASSIGNED")
         .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0] ?? null
     );
   }

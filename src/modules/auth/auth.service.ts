@@ -505,8 +505,8 @@ export class AuthService {
       | { status: "concurrent" }
       | { status: "invalid" };
 
-    const outcome: RefreshTransactionOutcome =
-      await this.repository.withTransaction(async (tx) => {
+    const outcome: RefreshTransactionOutcome = await this.repository.withTransaction(
+      async (tx) => {
         // Serialize refresh/logout decisions on the session family. The row
         // lock is released automatically on commit/rollback/connection loss;
         // no external HTTP is performed while the transaction is open.
@@ -527,8 +527,10 @@ export class AuthService {
 
         const now = new Date();
         if (current.revokedAt) {
-          const rotation =
-            await this.repository.findRefreshRotationByTokenHash(tokenHash, tx);
+          const rotation = await this.repository.findRefreshRotationByTokenHash(
+            tokenHash,
+            tx,
+          );
           const hasValidRecentRotation =
             rotation !== null &&
             rotation.familyId === current.familyId &&
@@ -545,10 +547,7 @@ export class AuthService {
           // transaction so the family revocation commits atomically.
           await this.repository.revokeRefreshSession(current.familyId, tx);
           await this.repository.revokeRefreshTokenFamily(current.familyId, tx);
-          await this.repository.deleteRefreshRotationsForFamily(
-            current.familyId,
-            tx,
-          );
+          await this.repository.deleteRefreshRotationsForFamily(current.familyId, tx);
           return { status: "reuse_revoked" };
         }
 
@@ -602,7 +601,8 @@ export class AuthService {
           tx,
         );
         return { status: "rotated" };
-      });
+      },
+    );
 
     const existingContext = {
       userId: existing.userId,
@@ -981,10 +981,7 @@ export class AuthService {
     const expiresAt = buildRefreshTokenExpiry();
 
     await this.repository.withTransaction(async (tx) => {
-      await this.repository.createRefreshSession(
-        { id: familyId, userId: user.id },
-        tx,
-      );
+      await this.repository.createRefreshSession({ id: familyId, userId: user.id }, tx);
       await this.repository.createRefreshToken(
         {
           userId: user.id,

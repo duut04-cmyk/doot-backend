@@ -16,10 +16,7 @@ export function encryptCredential(plaintext: string): EncryptedCredential {
   const key = requireProviderCredentialsEncryptionKey();
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, key, iv);
-  const encrypted = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
-    cipher.final(),
-  ]);
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const authTag = cipher.getAuthTag();
 
   return {
@@ -39,11 +36,7 @@ export function decryptCredential(payload: EncryptedCredential): string {
   }
 
   const key = requireProviderCredentialsEncryptionKey();
-  const decipher = createDecipheriv(
-    ALGORITHM,
-    key,
-    Buffer.from(payload.iv, "base64"),
-  );
+  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(payload.iv, "base64"));
   decipher.setAuthTag(Buffer.from(payload.authTag, "base64"));
   const decrypted = Buffer.concat([
     decipher.update(Buffer.from(payload.ciphertext, "base64")),

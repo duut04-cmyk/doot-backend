@@ -68,9 +68,7 @@ describe("admin-panel E2E auth cache", () => {
 
     fs.writeFileSync(file, "{not-json");
     expect(readAuthStorageState(file)).toBeNull();
-    expect(
-      authStateHasFreshAccessToken({ filePath: file, nowMs }),
-    ).toBe(false);
+    expect(authStateHasFreshAccessToken({ filePath: file, nowMs })).toBe(false);
   });
 
   it("writes atomically and leaves no temp files behind", () => {
@@ -82,9 +80,7 @@ describe("admin-panel E2E auth cache", () => {
       origins: [],
     });
 
-    expect(readAuthStorageState(file)?.cookies).toEqual([
-      { name: "x", value: "y" },
-    ]);
+    expect(readAuthStorageState(file)?.cookies).toEqual([{ name: "x", value: "y" }]);
     expect(fs.readdirSync(path.dirname(file))).toEqual(["admin.json"]);
   });
 
@@ -130,11 +126,10 @@ describe("admin-panel E2E auth cache", () => {
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(lock, old, old);
 
-    const result = await withAuthCacheLock(
-      lock,
-      async () => "recovered",
-      { staleMs: 1000, timeoutMs: 1000 },
-    );
+    const result = await withAuthCacheLock(lock, async () => "recovered", {
+      staleMs: 1000,
+      timeoutMs: 1000,
+    });
     expect(result).toBe("recovered");
     expect(fs.existsSync(lock)).toBe(false);
   });

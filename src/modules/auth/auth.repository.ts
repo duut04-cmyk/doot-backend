@@ -22,8 +22,7 @@ import type {
 } from "./auth.types.js";
 
 export type AuthDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+  Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 const authenticatedUserSelect = {
   id: true,
@@ -41,9 +40,7 @@ export type AuthenticatedUserRecord = Prisma.UserGetPayload<{
 }>;
 
 export interface IAuthRepository {
-  withTransaction<T>(
-    fn: (tx: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T>;
+  withTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   findUserByEmail(email: string, client?: AuthDbClient): Promise<User | null>;
   findUserById(userId: string, client?: AuthDbClient): Promise<User | null>;
   findAuthenticatedUserById(
@@ -64,10 +61,7 @@ export interface IAuthRepository {
     userId: string,
     client?: AuthDbClient,
   ): Promise<EmailVerificationOtp | null>;
-  invalidateVerificationOtps(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  invalidateVerificationOtps(userId: string, client?: AuthDbClient): Promise<void>;
   createVerificationOtp(
     data: {
       userId: string;
@@ -105,14 +99,8 @@ export interface IAuthRepository {
     tokenId: string,
     client?: AuthDbClient,
   ): Promise<RefreshToken | null>;
-  revokeRefreshToken(
-    tokenId: string,
-    client?: AuthDbClient,
-  ): Promise<RefreshToken>;
-  revokeRefreshTokenFamily(
-    familyId: string,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  revokeRefreshToken(tokenId: string, client?: AuthDbClient): Promise<RefreshToken>;
+  revokeRefreshTokenFamily(familyId: string, client?: AuthDbClient): Promise<void>;
   revokeAllRefreshTokens(userId: string, client?: AuthDbClient): Promise<void>;
   createRefreshSession(
     data: { id: string; userId: string },
@@ -144,10 +132,7 @@ export interface IAuthRepository {
     familyId: string,
     client?: AuthDbClient,
   ): Promise<void>;
-  cleanupExpiredRefreshRotations(
-    now: Date,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  cleanupExpiredRefreshRotations(now: Date, client?: AuthDbClient): Promise<void>;
   findLatestPasswordResetOtp(
     userId: string,
     client?: AuthDbClient,
@@ -156,10 +141,7 @@ export interface IAuthRepository {
     userId: string,
     client?: AuthDbClient,
   ): Promise<PasswordResetOtp | null>;
-  invalidatePasswordResetOtps(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  invalidatePasswordResetOtps(userId: string, client?: AuthDbClient): Promise<void>;
   createPasswordResetOtp(
     data: CreatePasswordResetOtpData,
     client?: AuthDbClient,
@@ -402,10 +384,7 @@ export class AuthRepository implements IAuthRepository {
     });
   }
 
-  revokeRefreshToken(
-    tokenId: string,
-    client?: AuthDbClient,
-  ): Promise<RefreshToken> {
+  revokeRefreshToken(tokenId: string, client?: AuthDbClient): Promise<RefreshToken> {
     return this.db(client).refreshToken.update({
       where: { id: tokenId },
       data: { revokedAt: new Date() },
@@ -427,10 +406,7 @@ export class AuthRepository implements IAuthRepository {
     });
   }
 
-  async revokeAllRefreshTokens(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void> {
+  async revokeAllRefreshTokens(userId: string, client?: AuthDbClient): Promise<void> {
     await this.db(client).refreshToken.updateMany({
       where: {
         userId,
@@ -476,20 +452,14 @@ export class AuthRepository implements IAuthRepository {
     return rows[0] ?? null;
   }
 
-  async revokeRefreshSession(
-    id: string,
-    client?: AuthDbClient,
-  ): Promise<void> {
+  async revokeRefreshSession(id: string, client?: AuthDbClient): Promise<void> {
     await this.db(client).refreshSession.updateMany({
       where: { id, revokedAt: null },
       data: { revokedAt: new Date() },
     });
   }
 
-  async revokeAllRefreshSessions(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void> {
+  async revokeAllRefreshSessions(userId: string, client?: AuthDbClient): Promise<void> {
     await this.db(client).refreshSession.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },

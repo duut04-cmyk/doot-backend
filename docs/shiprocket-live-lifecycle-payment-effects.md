@@ -1,6 +1,6 @@
 # Shiprocket LIVE lifecycle — payment and refund side effects
 
-The live lifecycle runner (`npm run verify:shiprocket-live-lifecycle`) uses **`CancellationService.cancel`** when `--execute` reaches the cancel phase (after `--confirm-cancel I_UNDERSTAND_CANCEL_ONCE`). It does **not** change payment or refund code.
+The live lifecycle runner (`npm run verify:shiprocket-live-lifecycle`) uses **`CancellationService.cancel`** when `--execute` reaches the cancel phase (after `--confirm-cancel I_UNDERSTAND_CANCEL_ONCE`). With **`--skip-cancellation`** (book-only), the cancel phase is not run and refunds are not triggered by this runner. It does **not** change payment or refund code.
 
 ## When refunds run
 

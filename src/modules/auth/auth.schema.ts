@@ -6,43 +6,41 @@ export const passwordSchema = z
   .min(8, "Password must be at least 8 characters")
   .max(128, "Password is too long");
 
-export const signupSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(2, "Name is too short")
-    .max(100, "Name is too long"),
-  email: z
-    .string()
-    .trim()
-    .email("Invalid email address")
-    .transform((value) => value.toLowerCase()),
-  phoneCountryCode: z.preprocess(emptyToUndefined, z.string().trim().optional()),
-  phoneNumber: z.preprocess(emptyToUndefined, z.string().trim().optional()),
-  password: passwordSchema,
-}).superRefine((data, ctx) => {
-  const hasCountry = Boolean(data.phoneCountryCode);
-  const hasNumber = Boolean(data.phoneNumber);
-  if (hasCountry !== hasNumber) {
-    ctx.addIssue({
-      code: "custom",
-      message: "Both phoneCountryCode and phoneNumber are required together",
-      path: hasCountry ? ["phoneNumber"] : ["phoneCountryCode"],
-    });
-    return;
-  }
-  if (hasCountry && hasNumber) {
-    try {
-      parseAndValidatePhone(data.phoneCountryCode!, data.phoneNumber!);
-    } catch {
+export const signupSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name is too short").max(100, "Name is too long"),
+    email: z
+      .string()
+      .trim()
+      .email("Invalid email address")
+      .transform((value) => value.toLowerCase()),
+    phoneCountryCode: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+    phoneNumber: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+    password: passwordSchema,
+  })
+  .superRefine((data, ctx) => {
+    const hasCountry = Boolean(data.phoneCountryCode);
+    const hasNumber = Boolean(data.phoneNumber);
+    if (hasCountry !== hasNumber) {
       ctx.addIssue({
         code: "custom",
-        message: "Invalid phone number",
-        path: ["phoneNumber"],
+        message: "Both phoneCountryCode and phoneNumber are required together",
+        path: hasCountry ? ["phoneNumber"] : ["phoneCountryCode"],
       });
+      return;
     }
-  }
-});
+    if (hasCountry && hasNumber) {
+      try {
+        parseAndValidatePhone(data.phoneCountryCode!, data.phoneNumber!);
+      } catch {
+        ctx.addIssue({
+          code: "custom",
+          message: "Invalid phone number",
+          path: ["phoneNumber"],
+        });
+      }
+    }
+  });
 
 function emptyToUndefined(value: unknown) {
   if (typeof value !== "string") {
@@ -133,11 +131,7 @@ export type LoginBody = z.infer<typeof loginSchema>;
 export type RefreshSessionBody = z.infer<typeof refreshSessionSchema>;
 export type LogoutBody = z.infer<typeof logoutSchema>;
 export type ForgotPasswordBody = z.infer<typeof forgotPasswordSchema>;
-export type VerifyPasswordResetOtpBody = z.infer<
-  typeof verifyPasswordResetOtpSchema
->;
-export type ResendPasswordResetOtpBody = z.infer<
-  typeof resendPasswordResetOtpSchema
->;
+export type VerifyPasswordResetOtpBody = z.infer<typeof verifyPasswordResetOtpSchema>;
+export type ResendPasswordResetOtpBody = z.infer<typeof resendPasswordResetOtpSchema>;
 export type ResetPasswordBody = z.infer<typeof resetPasswordSchema>;
 export type GoogleLoginBody = z.infer<typeof googleLoginSchema>;

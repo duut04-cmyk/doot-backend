@@ -1,7 +1,4 @@
-import type {
-  DriverAssignmentStatus,
-  OperationalDataSource,
-} from "@prisma/client";
+import type { DriverAssignmentStatus, OperationalDataSource } from "@prisma/client";
 import type { PhoneResponse } from "../../core/phone/phone.types.js";
 import type { NormalizedDriver } from "../provider/contracts/common.js";
 

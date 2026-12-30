@@ -19,9 +19,7 @@ async function main(): Promise<void> {
   assertCleanupAllowed();
 
   if (!env.DATABASE_URL) {
-    throw new Error(
-      "DATABASE_URL is required. Cannot connect to the database.",
-    );
+    throw new Error("DATABASE_URL is required. Cannot connect to the database.");
   }
 
   const prisma = new PrismaClient({

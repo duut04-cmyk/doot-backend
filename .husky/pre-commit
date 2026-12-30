@@ -1,7 +1,17 @@
 #!/usr/bin/env sh
 set -e
 
-npx lint-staged
+# Validation-only hook: no automatic fixes, automatic formatting, or backup stash.
+STAGED_CODE_FILES="$(git diff --cached --no-renames --name-only --diff-filter=ACMR -- '*.js' '*.jsx' '*.ts' '*.tsx' '*.mjs' '*.cjs')"
+if [ -n "$STAGED_CODE_FILES" ]; then
+  printf '%s\n' "$STAGED_CODE_FILES" | xargs -d '\n' ./node_modules/.bin/eslint --
+fi
+
+STAGED_PRETTIER_FILES="$(git diff --cached --no-renames --name-only --diff-filter=ACMR -- '*.js' '*.jsx' '*.ts' '*.tsx' '*.mjs' '*.cjs' '*.json' '*.md')"
+if [ -n "$STAGED_PRETTIER_FILES" ]; then
+  printf '%s\n' "$STAGED_PRETTIER_FILES" | xargs -d '\n' ./node_modules/.bin/prettier --check --
+fi
+
 npm run prisma:validate
 npm run typecheck
 npm run test

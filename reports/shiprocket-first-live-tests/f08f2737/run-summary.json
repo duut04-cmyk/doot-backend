@@ -1,0 +1,16 @@
+{
+  "runId": "f08f2737",
+  "startedAt": "2026-11-15T06:12:03.008Z",
+  "stage": "preflight",
+  "warnings": [
+    "Indicative hyperlocal quotes (for example historical INR 105) do not guarantee the courier Shiprocket assigns when courier_id is omitted. Inspect order details after assignment.",
+    "Production orchestration eligibility is unchanged; this permission applies only to explicitly gated controlled live tests.",
+    "Historical route comparison quotes are indicative only; this preflight used a fresh serviceability response."
+  ],
+  "errors": [
+    "SHIPROCKET_PICKUP_LOCATION is not configured.",
+    "Default courier assignment is permitted only under ALLOW_PROVIDER_DEFAULT_ASSIGN with explicit live book confirmations."
+  ],
+  "providerApiCallCount": 2,
+  "providerWebhookEventCount": 0
+}

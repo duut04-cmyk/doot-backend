@@ -7,8 +7,7 @@ export const CANCELLATION_REASON_CODES = [
   "OTHER",
 ] as const;
 
-export type CancellationReasonCode =
-  (typeof CANCELLATION_REASON_CODES)[number];
+export type CancellationReasonCode = (typeof CANCELLATION_REASON_CODES)[number];
 
 export function buildCancellationCorrelationReference(
   deliveryReference: string,

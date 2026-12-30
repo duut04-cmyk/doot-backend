@@ -1,4 +1,29 @@
+import path from "node:path";
+import { createRequire } from "node:module";
+
+// Isolate test processes from local .env files, including Prisma's generated
+// client which loads the backend .env during module initialization.
+const nodeRequire = createRequire(import.meta.url);
+const envPath = path.resolve(process.cwd(), ".env");
+const fs = nodeRequire("node:fs") as {
+  readFileSync: (...args: unknown[]) => unknown;
+};
+const originalReadFileSync = fs.readFileSync;
+fs.readFileSync = (...args: unknown[]) => {
+  const [filePath] = args;
+  if (typeof filePath === "string" && path.resolve(filePath) === envPath) {
+    return Buffer.from("");
+  }
+  return originalReadFileSync(...args);
+};
+try {
+  nodeRequire("@prisma/client");
+} finally {
+  fs.readFileSync = originalReadFileSync;
+}
+
 process.env.NODE_ENV = "test";
+process.env.WAITLIST_LAUNCH_ENABLED = "false";
 
 // Unit tests use in-memory repos; do not hit .env DATABASE_URL unless TEST_DATABASE_URL is set.
 if (!process.env.TEST_DATABASE_URL?.trim()) {

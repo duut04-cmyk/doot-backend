@@ -2,10 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../../core/middleware/authenticate.js";
 import { validateRequest } from "../../core/validation/index.js";
 import { deliveryIdParamsSchema } from "../delivery/delivery.schema.js";
-import {
-  bookingController,
-  type BookingController,
-} from "./booking.controller.js";
+import { bookingController, type BookingController } from "./booking.controller.js";
 import { confirmDeliveryBodySchema } from "./booking.schema.js";
 
 export function createBookingRouter(

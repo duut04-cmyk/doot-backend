@@ -54,11 +54,7 @@ describe("PostgreSQL refresh coordination security", () => {
     app.use(requestIdMiddleware);
     const controller = new AuthController(authService);
     const router = express.Router();
-    router.get(
-      "/me",
-      createAuthenticateMiddleware(authRepository),
-      controller.me,
-    );
+    router.get("/me", createAuthenticateMiddleware(authRepository), controller.me);
     app.use("/api/v1/auth", router);
     app.use(errorHandlerMiddleware);
     return app;
@@ -95,7 +91,9 @@ describe("PostgreSQL refresh coordination security", () => {
       service.refreshSession({ refreshToken: oldToken }),
     ]);
     const fulfilled = results.filter(
-      (result): result is PromiseFulfilledResult<
+      (
+        result,
+      ): result is PromiseFulfilledResult<
         Awaited<ReturnType<AuthService["refreshSession"]>>
       > => result.status === "fulfilled",
     );
@@ -120,9 +118,7 @@ describe("PostgreSQL refresh coordination security", () => {
     );
     expect(repository.refreshSessions[0]!.revokedAt).toBeNull();
     expect(repository.refreshRotations).toHaveLength(1);
-    expect(repository.refreshRotations[0]!.tokenHash).toBe(
-      hashRefreshToken(oldToken),
-    );
+    expect(repository.refreshRotations[0]!.tokenHash).toBe(hashRefreshToken(oldToken));
   });
 
   it("coordinates refresh across two separate application instances sharing PostgreSQL", async () => {
@@ -159,7 +155,9 @@ describe("PostgreSQL refresh coordination security", () => {
       instanceB.refreshSession({ refreshToken: login.data.refreshToken }),
     ]);
     const fulfilled = results.filter(
-      (result): result is PromiseFulfilledResult<
+      (
+        result,
+      ): result is PromiseFulfilledResult<
         Awaited<ReturnType<AuthService["refreshSession"]>>
       > => result.status === "fulfilled",
     );
@@ -236,15 +234,15 @@ describe("PostgreSQL refresh coordination security", () => {
       code: ErrorCodes.REFRESH_CONCURRENT,
     });
 
-    expect(repository.refreshTokens.filter((token) => token.revokedAt === null)).toHaveLength(
-      1,
-    );
+    expect(
+      repository.refreshTokens.filter((token) => token.revokedAt === null),
+    ).toHaveLength(1);
     expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
       false,
     );
-    expect(repository.refreshSessions.every((session) => session.revokedAt !== null)).toBe(
-      false,
-    );
+    expect(
+      repository.refreshSessions.every((session) => session.revokedAt !== null),
+    ).toBe(false);
     expect(repository.refreshRotations).toHaveLength(1);
 
     // The winning session survives and its replacement token remains usable.
@@ -276,9 +274,9 @@ describe("PostgreSQL refresh coordination security", () => {
     expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
       true,
     );
-    expect(repository.refreshSessions.every((session) => session.revokedAt !== null)).toBe(
-      true,
-    );
+    expect(
+      repository.refreshSessions.every((session) => session.revokedAt !== null),
+    ).toBe(true);
     expect(repository.refreshRotations).toHaveLength(0);
 
     await expect(
@@ -305,9 +303,9 @@ describe("PostgreSQL refresh coordination security", () => {
     expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
       true,
     );
-    expect(repository.refreshSessions.every((session) => session.revokedAt !== null)).toBe(
-      true,
-    );
+    expect(
+      repository.refreshSessions.every((session) => session.revokedAt !== null),
+    ).toBe(true);
     expect(repository.refreshRotations).toHaveLength(0);
 
     await expect(
@@ -436,9 +434,9 @@ describe("PostgreSQL refresh coordination security", () => {
 
     expect(refreshed.data.refreshToken).toBeTruthy();
     expect(racingRepository.refreshTokens).toHaveLength(2);
-    expect(racingRepository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
-      true,
-    );
+    expect(
+      racingRepository.refreshTokens.every((token) => token.revokedAt !== null),
+    ).toBe(true);
     expect(racingRepository.refreshSessions[0]!.revokedAt).not.toBeNull();
     expect(racingRepository.refreshRotations).toHaveLength(0);
     await expect(
@@ -650,9 +648,9 @@ describe("PostgreSQL refresh coordination security", () => {
     expect(
       resetRepo.refreshSessions.every((session) => session.revokedAt !== null),
     ).toBe(true);
-    expect(
-      resetRepo.refreshTokens.every((token) => token.revokedAt !== null),
-    ).toBe(true);
+    expect(resetRepo.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
+      true,
+    );
     const me = await request(buildMeApp(resetService, resetRepo))
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${resetLogin.data.accessToken}`);

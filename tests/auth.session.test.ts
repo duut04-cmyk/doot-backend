@@ -26,7 +26,7 @@ describe("Auth Part 2 sessions", () => {
 
   beforeEach(() => {
     repository = new InMemoryAuthRepository();
-    mailer = { 
+    mailer = {
       sendVerificationEmail: vi.fn(async () => undefined),
       sendPasswordResetOtpEmail: vi.fn(async () => undefined),
       sendPickupOtpEmail: vi.fn(async () => undefined),
@@ -87,9 +87,7 @@ describe("Auth Part 2 sessions", () => {
       expect(repository.refreshTokens[0].tokenHash).toBe(
         hashRefreshToken(result.data.refreshToken),
       );
-      expect(repository.refreshTokens[0].tokenHash).not.toBe(
-        result.data.refreshToken,
-      );
+      expect(repository.refreshTokens[0].tokenHash).not.toBe(result.data.refreshToken);
       expect(JSON.stringify(repository.refreshTokens)).not.toContain(
         result.data.refreshToken,
       );
@@ -260,8 +258,11 @@ describe("Auth Part 2 sessions", () => {
         service.refreshSession({ refreshToken: tokenA }),
       ]);
       const fulfilled = results.filter(
-        (result): result is PromiseFulfilledResult<Awaited<ReturnType<AuthService["refreshSession"]>>> =>
-          result.status === "fulfilled",
+        (
+          result,
+        ): result is PromiseFulfilledResult<
+          Awaited<ReturnType<AuthService["refreshSession"]>>
+        > => result.status === "fulfilled",
       );
       const rejected = results.filter((result) => result.status === "rejected");
 
@@ -296,9 +297,9 @@ describe("Auth Part 2 sessions", () => {
         code: ErrorCodes.INVALID_REFRESH_TOKEN,
         statusCode: 401,
       });
-      expect(
-        repository.refreshTokens.every((token) => token.revokedAt !== null),
-      ).toBe(true);
+      expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
+        true,
+      );
     });
 
     it("rejects expired, revoked, and random refresh tokens", async () => {
@@ -385,11 +386,8 @@ describe("Auth Part 2 sessions", () => {
       expect((await request(app).get("/api/v1/auth/me")).status).toBe(401);
 
       expect(
-        (
-          await request(app)
-            .get("/api/v1/auth/me")
-            .set("Authorization", "Token abc")
-        ).status,
+        (await request(app).get("/api/v1/auth/me").set("Authorization", "Token abc"))
+          .status,
       ).toBe(401);
 
       expect(

@@ -64,11 +64,7 @@ export class TrackingController {
     }
   };
 
-  refresh = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  refresh = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const user = requireUser(req);
       const params = req.params as unknown as ConfirmDeliveryParams;

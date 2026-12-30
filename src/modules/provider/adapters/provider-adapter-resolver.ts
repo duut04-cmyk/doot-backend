@@ -4,10 +4,7 @@ import {
   getMissingCapabilitiesForOperation,
   operationRequiresCapability,
 } from "./provider-adapter.capabilities.js";
-import type {
-  AdapterOperation,
-  ProviderAdapter,
-} from "./provider-adapter.types.js";
+import type { AdapterOperation, ProviderAdapter } from "./provider-adapter.types.js";
 import {
   ProviderAdapterRegistry,
   providerAdapterRegistry,

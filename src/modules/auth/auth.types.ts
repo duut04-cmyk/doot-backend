@@ -183,14 +183,16 @@ type UserPhoneFields = {
   phoneNumber: string | null;
 };
 
-export function toAuthenticatedUser(user: {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  status: UserStatus;
-  role: UserRole;
-} & UserPhoneFields): AuthenticatedUser {
+export function toAuthenticatedUser(
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    status: UserStatus;
+    role: UserRole;
+  } & UserPhoneFields,
+): AuthenticatedUser {
   return {
     id: user.id,
     name: user.name,
@@ -202,13 +204,15 @@ export function toAuthenticatedUser(user: {
   };
 }
 
-export function toPublicUserProfile(user: {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  role: UserRole;
-} & UserPhoneFields): PublicUserProfile {
+export function toPublicUserProfile(
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    role: UserRole;
+  } & UserPhoneFields,
+): PublicUserProfile {
   return {
     id: user.id,
     name: user.name,

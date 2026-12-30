@@ -72,22 +72,16 @@ describe("Auth password reset OTP flow", () => {
       expect(sentOtps).toHaveLength(1);
       expect(sentOtps[0].otp).toMatch(/^\d{6}$/);
       expect(
-        await verifyOtpHash(
-          sentOtps[0].otp,
-          repository.passwordResetOtps[0].codeHash,
-        ),
+        await verifyOtpHash(sentOtps[0].otp, repository.passwordResetOtps[0].codeHash),
       ).toBe(true);
       expect(JSON.stringify(repository.passwordResetOtps)).not.toContain(
         sentOtps[0].otp,
       );
 
       const expectedExpiry =
-        repository.passwordResetOtps[0].createdAt.getTime() +
-        OTP_EXPIRY_SECONDS * 1000;
+        repository.passwordResetOtps[0].createdAt.getTime() + OTP_EXPIRY_SECONDS * 1000;
       expect(
-        Math.abs(
-          repository.passwordResetOtps[0].expiresAt.getTime() - expectedExpiry,
-        ),
+        Math.abs(repository.passwordResetOtps[0].expiresAt.getTime() - expectedExpiry),
       ).toBeLessThan(2000);
     });
 
@@ -238,10 +232,7 @@ describe("Auth password reset OTP flow", () => {
         code: ErrorCodes.PASSWORD_RESET_OTP_INVALID,
       });
 
-      const resetToken = await verifyOtpAndGetResetToken(
-        email,
-        sentOtps[1].otp,
-      );
+      const resetToken = await verifyOtpAndGetResetToken(email, sentOtps[1].otp);
       expect(resetToken.length).toBeGreaterThan(10);
       expect(firstRecordId).not.toBe(repository.passwordResetOtps[1].id);
     });
@@ -250,9 +241,7 @@ describe("Auth password reset OTP flow", () => {
       const email = "cooldown@example.com";
       await requestReset(email);
 
-      await expect(
-        service.resendPasswordResetOtp({ email }),
-      ).rejects.toMatchObject({
+      await expect(service.resendPasswordResetOtp({ email })).rejects.toMatchObject({
         code: ErrorCodes.PASSWORD_RESET_OTP_COOLDOWN,
       });
     });
@@ -279,9 +268,7 @@ describe("Auth password reset OTP flow", () => {
         password: "StrongPassword123!",
       });
       await service.login({ email, password: "StrongPassword123!" });
-      expect(repository.refreshTokens.filter((t) => !t.revokedAt)).toHaveLength(
-        2,
-      );
+      expect(repository.refreshTokens.filter((t) => !t.revokedAt)).toHaveLength(2);
 
       await service.forgotPassword({ email });
       const otp = sentOtps[0].otp;

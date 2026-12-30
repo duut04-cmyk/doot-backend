@@ -37,10 +37,7 @@ type StoreEntry = {
 export class MemoryRateLimitStore implements RateLimitStore {
   private readonly entries = new Map<string, StoreEntry>();
 
-  async consume(
-    key: string,
-    window: RateLimitWindow,
-  ): Promise<RateLimitStoreResult> {
+  async consume(key: string, window: RateLimitWindow): Promise<RateLimitStoreResult> {
     const now = Date.now();
     let entry = this.entries.get(key);
 
@@ -67,7 +64,11 @@ export class MemoryRateLimitStore implements RateLimitStore {
 }
 
 export type RateLimitRedisClient = {
-  eval(script: string, numKeys: number, ...args: Array<string | number>): Promise<unknown>;
+  eval(
+    script: string,
+    numKeys: number,
+    ...args: Array<string | number>
+  ): Promise<unknown>;
 };
 
 const REDIS_CONSUME_SCRIPT = `
@@ -93,10 +94,7 @@ export class RedisRateLimitStore implements RateLimitStore {
     private readonly keyPrefix: string = "dutt:ratelimit:",
   ) {}
 
-  async consume(
-    key: string,
-    window: RateLimitWindow,
-  ): Promise<RateLimitStoreResult> {
+  async consume(key: string, window: RateLimitWindow): Promise<RateLimitStoreResult> {
     try {
       const result = await this.client.eval(
         REDIS_CONSUME_SCRIPT,
@@ -112,7 +110,10 @@ export class RedisRateLimitStore implements RateLimitStore {
         allowed,
         retryAfterSeconds: allowed
           ? 0
-          : Math.max(1, Math.ceil((Number.isFinite(ttlMs) ? ttlMs : window.windowMs) / 1000)),
+          : Math.max(
+              1,
+              Math.ceil((Number.isFinite(ttlMs) ? ttlMs : window.windowMs) / 1000),
+            ),
       };
     } catch (error) {
       // Never silently drop limiting: log and enforce the in-process window

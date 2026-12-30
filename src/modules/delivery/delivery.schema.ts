@@ -43,11 +43,7 @@ function isValidIanaTimezone(timezone: string): boolean {
 }
 
 const trimmedNonEmpty = (max: number, field: string) =>
-  z
-    .string()
-    .trim()
-    .min(1, `${field} is required`)
-    .max(max, `${field} is too long`);
+  z.string().trim().min(1, `${field} is required`).max(max, `${field} is too long`);
 
 const optionalTrimmed = (max: number) =>
   z.preprocess((value) => {
@@ -120,12 +116,23 @@ const packageSchema = z
   .object({
     packageType: z.enum(packageTypes),
     description: optionalTrimmed(MAX_PACKAGE_DESCRIPTION_LENGTH),
-    weightKg: z.number().positive("Weight must be greater than 0").max(MAX_WEIGHT_KG, {
-      message: `Weight must be at most ${MAX_WEIGHT_KG} kg`,
-    }),
-    lengthCm: z.number().positive("Length must be greater than 0").nullable().optional(),
+    weightKg: z
+      .number()
+      .positive("Weight must be greater than 0")
+      .max(MAX_WEIGHT_KG, {
+        message: `Weight must be at most ${MAX_WEIGHT_KG} kg`,
+      }),
+    lengthCm: z
+      .number()
+      .positive("Length must be greater than 0")
+      .nullable()
+      .optional(),
     widthCm: z.number().positive("Width must be greater than 0").nullable().optional(),
-    heightCm: z.number().positive("Height must be greater than 0").nullable().optional(),
+    heightCm: z
+      .number()
+      .positive("Height must be greater than 0")
+      .nullable()
+      .optional(),
     sizeTier: z.enum(sizeTiers).nullable().optional(),
     quantity: z
       .number()
@@ -153,16 +160,13 @@ const packageSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["lengthCm"],
-        message: "If one dimension is supplied, length, width, and height are all required",
+        message:
+          "If one dimension is supplied, length, width, and height are all required",
       });
     }
 
     if (data.weightKg > DIMENSIONS_REQUIRED_ABOVE_KG) {
-      if (
-        data.lengthCm == null ||
-        data.widthCm == null ||
-        data.heightCm == null
-      ) {
+      if (data.lengthCm == null || data.widthCm == null || data.heightCm == null) {
         ctx.addIssue({
           code: "custom",
           path: ["lengthCm"],

@@ -92,7 +92,9 @@ describe("API pagination limit validation", () => {
       limit: 10,
     });
     expectRejectsInvalidLimits(recentDeliveriesQuerySchema, range);
-    expect(() => recentDeliveriesQuerySchema.parse({ ...range, limit: "51" })).toThrow();
+    expect(() =>
+      recentDeliveriesQuerySchema.parse({ ...range, limit: "51" }),
+    ).toThrow();
 
     expect(recentActivityQuerySchema.parse({})).toMatchObject({
       limit: 20,

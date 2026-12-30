@@ -1,0 +1,14 @@
+{
+  "runId": "28184371",
+  "startedAt": "2026-11-15T08:27:06.333Z",
+  "stage": "preflight",
+  "warnings": [
+    "Historical route comparison quotes are indicative only; this preflight used a fresh serviceability response."
+  ],
+  "errors": [
+    "SHIPROCKET_PICKUP_LOCATION is not configured.",
+    "Route is not bookable under current policy and production eligibility."
+  ],
+  "providerApiCallCount": 2,
+  "providerWebhookEventCount": 0
+}

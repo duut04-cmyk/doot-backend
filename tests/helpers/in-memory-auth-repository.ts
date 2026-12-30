@@ -165,8 +165,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return (
       this.otps
         .filter((otp) => otp.userId === userId)
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ??
-      null
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
     );
   }
 
@@ -182,8 +181,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
             otp.usedAt === null &&
             otp.expiresAt.getTime() > now,
         )
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ??
-      null
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
     );
   }
 
@@ -223,9 +221,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return otp;
   }
 
-  async claimVerificationOtp(
-    otpId: string,
-  ): Promise<EmailVerificationOtp | null> {
+  async claimVerificationOtp(otpId: string): Promise<EmailVerificationOtp | null> {
     const otp = this.otps.find((item) => item.id === otpId);
     if (!otp || otp.usedAt !== null || otp.expiresAt.getTime() <= Date.now()) {
       return null;
@@ -234,9 +230,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return otp;
   }
 
-  async incrementVerificationOtpAttempts(
-    otpId: string,
-  ): Promise<EmailVerificationOtp> {
+  async incrementVerificationOtpAttempts(otpId: string): Promise<EmailVerificationOtp> {
     const otp = this.otps.find((item) => item.id === otpId);
     if (!otp) {
       throw new Error("OTP not found");
@@ -263,21 +257,13 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return token;
   }
 
-  async findRefreshTokenByHash(
-    tokenHash: string,
-  ): Promise<RefreshToken | null> {
-    return (
-      this.refreshTokens.find((token) => token.tokenHash === tokenHash) ?? null
-    );
+  async findRefreshTokenByHash(tokenHash: string): Promise<RefreshToken | null> {
+    return this.refreshTokens.find((token) => token.tokenHash === tokenHash) ?? null;
   }
 
   async claimRefreshToken(tokenId: string): Promise<RefreshToken | null> {
     const token = this.refreshTokens.find((item) => item.id === tokenId);
-    if (
-      !token ||
-      token.revokedAt !== null ||
-      token.expiresAt.getTime() <= Date.now()
-    ) {
+    if (!token || token.revokedAt !== null || token.expiresAt.getTime() <= Date.now()) {
       return null;
     }
     this.transactionMutation();
@@ -337,15 +323,11 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return session;
   }
 
-  async findRefreshSessionById(
-    id: string,
-  ): Promise<RefreshSession | null> {
+  async findRefreshSessionById(id: string): Promise<RefreshSession | null> {
     return this.refreshSessions.find((session) => session.id === id) ?? null;
   }
 
-  async lockRefreshSessionForUpdate(
-    id: string,
-  ): Promise<RefreshSession | null> {
+  async lockRefreshSessionForUpdate(id: string): Promise<RefreshSession | null> {
     const context = transactionContext.getStore();
     if (context) {
       const release = await this.acquireSessionLock(id);
@@ -404,9 +386,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     tokenHash: string,
   ): Promise<RefreshRotation | null> {
     return (
-      this.refreshRotations.find(
-        (rotation) => rotation.tokenHash === tokenHash,
-      ) ?? null
+      this.refreshRotations.find((rotation) => rotation.tokenHash === tokenHash) ?? null
     );
   }
 
@@ -430,9 +410,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     }
   }
 
-  async findLatestPasswordResetOtp(
-    userId: string,
-  ): Promise<PasswordResetOtp | null> {
+  async findLatestPasswordResetOtp(userId: string): Promise<PasswordResetOtp | null> {
     return (
       this.passwordResetOtps
         .filter((otp) => otp.userId === userId)
@@ -494,9 +472,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return otp;
   }
 
-  async consumePasswordResetOtp(
-    otpId: string,
-  ): Promise<PasswordResetOtp | null> {
+  async consumePasswordResetOtp(otpId: string): Promise<PasswordResetOtp | null> {
     const otp = this.passwordResetOtps.find((item) => item.id === otpId);
     if (!otp || otp.consumedAt !== null) {
       return null;
@@ -505,9 +481,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return otp;
   }
 
-  async invalidatePasswordResetVerificationTokens(
-    userId: string,
-  ): Promise<void> {
+  async invalidatePasswordResetVerificationTokens(userId: string): Promise<void> {
     const now = new Date();
     for (const token of this.passwordResetVerificationTokens) {
       if (token.userId === userId && token.usedAt === null) {
@@ -554,10 +528,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return token;
   }
 
-  async updateUserPassword(
-    userId: string,
-    passwordHash: string,
-  ): Promise<User> {
+  async updateUserPassword(userId: string, passwordHash: string): Promise<User> {
     return this.updateUser(userId, { passwordHash });
   }
 
@@ -567,8 +538,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
   ): Promise<(OAuthAccount & { user: User }) | null> {
     const account = this.oauthAccounts.find(
       (item) =>
-        item.provider === provider &&
-        item.providerAccountId === providerAccountId,
+        item.provider === provider && item.providerAccountId === providerAccountId,
     );
     if (!account) {
       return null;
@@ -580,9 +550,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
     return { ...account, user };
   }
 
-  async createOAuthAccount(
-    data: CreateOAuthAccountData,
-  ): Promise<OAuthAccount> {
+  async createOAuthAccount(data: CreateOAuthAccountData): Promise<OAuthAccount> {
     const exists = this.oauthAccounts.find(
       (item) =>
         item.provider === data.provider &&

@@ -36,11 +36,7 @@ function readOptionalIdempotencyKey(req: Request): string | undefined {
 export class BookingController {
   constructor(private readonly service: BookingService = bookingService) {}
 
-  confirm = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  confirm = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const user = requireUser(req);
       const params = req.params as unknown as ConfirmDeliveryParams;

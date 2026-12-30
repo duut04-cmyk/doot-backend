@@ -89,10 +89,7 @@ export function getAccessTokenExpiresInSeconds(): number {
   return durationToSeconds(getAccessTokenExpiresIn());
 }
 
-export function generateAccessToken(
-  userId: string,
-  sessionId?: string,
-): string {
+export function generateAccessToken(userId: string, sessionId?: string): string {
   const payload: AccessTokenPayload = {
     sub: userId,
     type: ACCESS_TOKEN_TYPE,

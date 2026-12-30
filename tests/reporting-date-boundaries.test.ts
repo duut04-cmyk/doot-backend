@@ -85,19 +85,17 @@ describe("reporting UTC/local date boundaries", () => {
   });
 
   it("builds IST windows across year and month boundaries", () => {
-    expect(
-      resolveReportingWindow("7d", new Date("2025-12-31T18:30:00.000Z")),
-    ).toEqual({
+    expect(resolveReportingWindow("7d", new Date("2025-12-31T18:30:00.000Z"))).toEqual({
       from: "2025-12-25T18:30:00.000Z",
       to: "2026-01-01T18:30:00.000Z",
     });
 
-    expect(
-      resolveReportingWindow("30d", new Date("2026-02-28T18:30:00.000Z")),
-    ).toEqual({
-      from: "2026-01-30T18:30:00.000Z",
-      to: "2026-03-01T18:30:00.000Z",
-    });
+    expect(resolveReportingWindow("30d", new Date("2026-02-28T18:30:00.000Z"))).toEqual(
+      {
+        from: "2026-01-30T18:30:00.000Z",
+        to: "2026-03-01T18:30:00.000Z",
+      },
+    );
   });
 
   it("maps decision speed chart endpoints to IST dates, not UTC-sliced dates", () => {
@@ -119,16 +117,10 @@ describe("reporting UTC/local date boundaries", () => {
 
   it("resolves local midnight correctly across a DST transition", () => {
     expect(
-      zonedMidnightToUtcIso(
-        { year: 2026, month: 3, day: 8 },
-        "America/New_York",
-      ),
+      zonedMidnightToUtcIso({ year: 2026, month: 3, day: 8 }, "America/New_York"),
     ).toBe("2026-03-08T05:00:00.000Z");
     expect(
-      zonedMidnightToUtcIso(
-        { year: 2026, month: 3, day: 9 },
-        "America/New_York",
-      ),
+      zonedMidnightToUtcIso({ year: 2026, month: 3, day: 9 }, "America/New_York"),
     ).toBe("2026-03-09T04:00:00.000Z");
   });
 });

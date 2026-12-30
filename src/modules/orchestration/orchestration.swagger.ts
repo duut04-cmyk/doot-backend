@@ -100,7 +100,8 @@ export const orchestrationSwaggerPaths = {
       },
       responses: {
         200: {
-          description: "Orchestration completed or returned existing OPTION_READY result",
+          description:
+            "Orchestration completed or returned existing OPTION_READY result",
           content: {
             "application/json": {
               schema: {
@@ -166,7 +167,8 @@ export const orchestrationSwaggerPaths = {
       ],
       responses: {
         200: {
-          description: "Latest orchestration request (admin receives full evaluation detail)",
+          description:
+            "Latest orchestration request (admin receives full evaluation detail)",
         },
         401: {
           description: "Unauthorized",

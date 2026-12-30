@@ -47,9 +47,7 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
     });
     await prisma.$connect();
 
-    const authServiceMod = await import(
-      "../src/modules/auth/auth.service.js"
-    );
+    const authServiceMod = await import("../src/modules/auth/auth.service.js");
     const authRepoMod = await import("../src/modules/auth/auth.repository.js");
     const schemaMod = await import("../src/modules/auth/auth.schema.js");
     const errorCodesMod = await import("../src/core/errors/error-codes.js");
@@ -97,9 +95,8 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
   }
 
   it("serializes two simultaneous refresh requests with one rotation and no loser credentials", async () => {
-    const { AuthService: Service } = await import(
-      "../src/modules/auth/auth.service.js"
-    );
+    const { AuthService: Service } =
+      await import("../src/modules/auth/auth.service.js");
     class BarrierRepository extends PrismaAuthRepository {
       private arrivals = 0;
       private openGate!: () => void;
@@ -131,7 +128,9 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
       instanceB.refreshSession({ refreshToken: login.data.refreshToken }),
     ]);
     const fulfilled = results.filter(
-      (result): result is PromiseFulfilledResult<
+      (
+        result,
+      ): result is PromiseFulfilledResult<
         Awaited<ReturnType<InstanceType<typeof Service>["refreshSession"]>>
       > => result.status === "fulfilled",
     );
@@ -145,13 +144,9 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
       code: ErrorCodes.REFRESH_CONCURRENT,
     });
     expect(await prisma.refreshToken.count()).toBe(2);
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(1);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(1);
     expect(await prisma.refreshRotation.count()).toBe(1);
-    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(
-      1,
-    );
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(1);
   });
 
   it("delayed second request reading old token after winner commit gets 409 without revoking the winner", async () => {
@@ -168,12 +163,8 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
       code: ErrorCodes.REFRESH_CONCURRENT,
     });
     expect(error).not.toHaveProperty("data");
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(1);
-    expect(
-      await prisma.refreshSession.count({ where: { revokedAt: null } }),
-    ).toBe(1);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(1);
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(1);
     expect(await prisma.refreshRotation.count()).toBe(1);
   });
 
@@ -183,10 +174,7 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
     // Winner commits but its HTTP response is permanently lost.
     const winning = await service.refreshSession({ refreshToken: oldToken });
 
-    const retryingInstance = new AuthServiceClass(
-      new PrismaAuthRepository(),
-      mailer,
-    );
+    const retryingInstance = new AuthServiceClass(new PrismaAuthRepository(), mailer);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const error = await retryingInstance
         .refreshSession({ refreshToken: oldToken })
@@ -197,12 +185,8 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
       });
       expect(error).not.toHaveProperty("data");
     }
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(1);
-    expect(
-      await prisma.refreshSession.count({ where: { revokedAt: null } }),
-    ).toBe(1);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(1);
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(1);
 
     // The winning replacement credential was never returned to old-token
     // callers, but the winning session's R2 is still valid and usable.
@@ -229,12 +213,8 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
       code: ErrorCodes.INVALID_REFRESH_TOKEN,
     });
     expect(error).not.toHaveProperty("data");
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(0);
-    expect(
-      await prisma.refreshSession.count({ where: { revokedAt: null } }),
-    ).toBe(0);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(0);
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(0);
     expect(await prisma.refreshRotation.count()).toBe(0);
     await expect(
       service.refreshSession({ refreshToken: refreshed.data.refreshToken }),
@@ -286,19 +266,13 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
     const logoutPromise = racingService.logout({ refreshToken: oldToken });
     await new Promise((resolve) => setTimeout(resolve, 75));
     // Logout is blocked on the PostgreSQL row lock held by the rotation tx.
-    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(
-      1,
-    );
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(1);
     repo.allowCommit();
     const refreshed = await refreshPromise;
     await logoutPromise;
 
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(0);
-    expect(
-      await prisma.refreshSession.count({ where: { revokedAt: null } }),
-    ).toBe(0);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(0);
+    expect(await prisma.refreshSession.count({ where: { revokedAt: null } })).toBe(0);
     expect(await prisma.refreshRotation.count()).toBe(0);
     await expect(
       racingService.refreshSession({ refreshToken: refreshed.data.refreshToken }),
@@ -330,15 +304,11 @@ describePg("Admin refresh coordination (PostgreSQL integration)", () => {
     ).rejects.toThrow("simulated PostgreSQL write failure");
 
     expect(await prisma.refreshToken.count()).toBe(1);
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(1);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(1);
     expect(await prisma.refreshRotation.count()).toBe(0);
 
     const retry = await failingService.refreshSession({ refreshToken: oldToken });
     expect(retry.data.refreshToken).toBeTruthy();
-    expect(
-      await prisma.refreshToken.count({ where: { revokedAt: null } }),
-    ).toBe(1);
+    expect(await prisma.refreshToken.count({ where: { revokedAt: null } })).toBe(1);
   });
 });

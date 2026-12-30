@@ -95,13 +95,23 @@ export const bookingSwaggerPaths = {
             },
           },
         },
-        401: { description: "Unauthorized", content: { "application/json": { schema: bookingErrorSchema } } },
-        404: { description: "Delivery not found", content: { "application/json": { schema: bookingErrorSchema } } },
-        409: {
-          description: "Conflict — booking in progress, idempotency conflict, or option changed",
+        401: {
+          description: "Unauthorized",
           content: { "application/json": { schema: bookingErrorSchema } },
         },
-        422: { description: "Validation or booking failure", content: { "application/json": { schema: bookingErrorSchema } } },
+        404: {
+          description: "Delivery not found",
+          content: { "application/json": { schema: bookingErrorSchema } },
+        },
+        409: {
+          description:
+            "Conflict — booking in progress, idempotency conflict, or option changed",
+          content: { "application/json": { schema: bookingErrorSchema } },
+        },
+        422: {
+          description: "Validation or booking failure",
+          content: { "application/json": { schema: bookingErrorSchema } },
+        },
         503: {
           description: "Provider booking outcome unknown",
           content: { "application/json": { schema: bookingErrorSchema } },
@@ -150,8 +160,14 @@ export const bookingSwaggerPaths = {
             },
           },
         },
-        401: { description: "Unauthorized", content: { "application/json": { schema: bookingErrorSchema } } },
-        404: { description: "Delivery or booking not found", content: { "application/json": { schema: bookingErrorSchema } } },
+        401: {
+          description: "Unauthorized",
+          content: { "application/json": { schema: bookingErrorSchema } },
+        },
+        404: {
+          description: "Delivery or booking not found",
+          content: { "application/json": { schema: bookingErrorSchema } },
+        },
       },
     },
   },
