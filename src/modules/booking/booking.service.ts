@@ -40,6 +40,13 @@ import {
   mergeProviderMetadataIntoQuoteSnapshot,
   resolveShiprocketProviderMetadata,
 } from "./booking.quote-snapshot.js";
+import {
+  appendProviderCostAudit,
+  applyProviderCostGate,
+} from "./booking.provider-cost.js";
+import { recordProviderCostAbsorptionLedger } from "./booking.provider-cost-ledger.js";
+import { decimalToInrNumber } from "../provider/adapters/shiprocket/shiprocket-provider-cost-absorption.js";
+import type { ProviderCostSource } from "../provider/adapters/shiprocket/shiprocket-provider-cost-absorption.js";
 import { enrichShiprocketUnknownBookingOutcome } from "./booking.shiprocket-recovery.js";
 import { hasMaterialCancellationPolicyChange } from "./booking.policy-freshness.js";
 import {
@@ -60,9 +67,26 @@ import {
   runtimeSettingsService,
   type RuntimeSettingsService,
 } from "../runtime-settings/runtime-settings.service.js";
+import {
+  waitlistPricingPolicyResolver,
+  type WaitlistPricingPolicyResolver,
+} from "../waitlist/waitlist.pricing-policy.resolver.js";
+import type { ControlledFirstLiveOperatorAuthorization } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live-operator-auth.js";
+import {
+  assertControlledFirstLiveOperatorBookingAllowed,
+  isControlledFirstLiveOperatorAuthorization,
+  rejectCustomerControlledFirstLiveAccess,
+} from "../provider/adapters/shiprocket/shiprocket-controlled-first-live-operator-auth.js";
+import { isControlledFirstLiveOrchestrationOption } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live.selection.js";
 
 const CONFIRMABLE_STATUSES = new Set(["OPTION_READY"]);
-const TERMINAL_BOOKING_STATUSES = new Set(["BOOKED", "FAILED", "UNKNOWN"]);
+const TERMINAL_BOOKING_STATUSES = new Set([
+  "BOOKED",
+  "FAILED",
+  "UNKNOWN",
+  "HOLD",
+  "PENDING_COST",
+]);
 
 export class BookingService {
   constructor(
@@ -73,6 +97,7 @@ export class BookingService {
     private readonly adapterExecutor: ProviderAdapterExecutor = providerAdapterExecutor,
     private readonly paymentRepo: IPaymentRepository = paymentRepository,
     private readonly runtimeSettings: RuntimeSettingsService = runtimeSettingsService,
+    private readonly waitlistPricing: WaitlistPricingPolicyResolver = waitlistPricingPolicyResolver,
   ) {}
 
   async confirm(input: {
@@ -83,7 +108,21 @@ export class BookingService {
     idempotencyKey?: string;
     requestHash: string;
     testHints?: AdapterExecutionContext["testHints"];
+    controlledFirstLiveOperatorAuthorization?: ControlledFirstLiveOperatorAuthorization;
   }) {
+    if (
+      input.controlledFirstLiveOperatorAuthorization !== undefined &&
+      !isControlledFirstLiveOperatorAuthorization(
+        input.controlledFirstLiveOperatorAuthorization,
+        { deliveryId: input.deliveryId, operation: "booking" },
+      )
+    ) {
+      throw new AppError("Invalid operator authorization context.", {
+        statusCode: 403,
+        code: ErrorCodes.FORBIDDEN,
+      });
+    }
+
     if (input.idempotencyKey) {
       const existing = await this.bookingRepo.findConfirmIdempotency(
         input.userId,
@@ -112,6 +151,28 @@ export class BookingService {
       input.role,
     );
     const delivery = toDeliveryDetailDto(deliveryRecord);
+
+    const orchestrationForGate =
+      await this.orchestrationRepo.findLatestCompletedByDeliveryId(input.deliveryId);
+    const selectedOptionForGate = orchestrationForGate?.selectedOption;
+    if (
+      selectedOptionForGate &&
+      isControlledFirstLiveOrchestrationOption(selectedOptionForGate)
+    ) {
+      if (
+        !isControlledFirstLiveOperatorAuthorization(
+          input.controlledFirstLiveOperatorAuthorization,
+          { deliveryId: input.deliveryId, operation: "booking" },
+        )
+      ) {
+        rejectCustomerControlledFirstLiveAccess("booking");
+      }
+      assertControlledFirstLiveOperatorBookingAllowed({
+        delivery,
+        selectedOption: selectedOptionForGate,
+        operatorAuthorization: input.controlledFirstLiveOperatorAuthorization!,
+      });
+    }
 
     const existingBooked = await this.bookingRepo.findLatestBookedByDeliveryId(
       input.deliveryId,
@@ -192,10 +253,8 @@ export class BookingService {
       });
     }
 
-    const orchestration = await this.orchestrationRepo.findLatestCompletedByDeliveryId(
-      input.deliveryId,
-    );
-    const selectedOption = orchestration?.selectedOption;
+    const orchestration = orchestrationForGate;
+    const selectedOption = selectedOptionForGate;
     if (!orchestration || !selectedOption) {
       throw new AppError("No selected orchestration option found for delivery.", {
         statusCode: 422,
@@ -285,8 +344,12 @@ export class BookingService {
           },
         );
       }
-      const platformServiceFeePercent =
+      const regularPlatformServiceFeePercent =
         await this.runtimeSettings.getPlatformServiceFeePercent();
+      const pricingPolicy = await this.waitlistPricing.resolveForCustomerId({
+        customerId: deliveryRecord.customerId,
+        regularPlatformFeePercent: regularPlatformServiceFeePercent,
+      });
       quoteSnapshot = enrichQuoteSnapshotWithCustomerPricing(
         {
           amount: refreshed.amount.amount,
@@ -294,7 +357,7 @@ export class BookingService {
           providerQuoteId: refreshed.providerQuoteId,
           quotedAt: refreshed.quotedAt ?? new Date().toISOString(),
         },
-        platformServiceFeePercent,
+        pricingPolicy.platformFeePercent,
       );
     }
 
@@ -487,6 +550,7 @@ export class BookingService {
       );
     }
 
+    // PENDING_COST / HOLD return success without claiming delivery BOOKED.
     return { success: true as const, data: response };
   }
 
@@ -542,12 +606,52 @@ export class BookingService {
     requestId: string;
   }) {
     const now = new Date();
-    const status =
+    let status: "BOOKED" | "FAILED" | "UNKNOWN" | "PENDING_COST" | "HOLD" =
       input.resolved.outcome === "BOOKED"
         ? "BOOKED"
         : input.resolved.outcome === "UNKNOWN"
           ? "UNKNOWN"
           : "FAILED";
+
+    let bookedAmount = input.resolved.bookedAmount;
+    let bookedCurrency = input.resolved.bookedCurrency;
+    let absorptionDecision = null as
+      "PENDING_CHARGE" | "ABSORBED" | "HOLD" | "RECONCILED" | null;
+    let providerCostVariance: number | null = null;
+    let absorbedAmount: number | null = null;
+    let providerCostSource: string | null = null;
+    let providerCostVerifiedAt: Date | null = null;
+    let holdReason: string | null = null;
+    let providerCostAudit = null as ReturnType<typeof appendProviderCostAudit> | null;
+
+    const quoteSnapshot = mergeProviderMetadataIntoQuoteSnapshot(
+      input.booking.quoteSnapshot,
+      input.resolved.metadata,
+    );
+
+    if (status === "BOOKED" && input.booking.providerCode === "SHIPROCKET") {
+      const quoted = input.booking.quotedAmount ?? input.booking.quoteSnapshot.amount;
+      const metaSource = input.resolved.metadata?.shiprocketProviderCostSource;
+      const costSource =
+        typeof metaSource === "string" ? (metaSource as ProviderCostSource) : null;
+      const gate = applyProviderCostGate({
+        quotedProviderCost: quoted,
+        actualProviderCost: bookedAmount,
+        costSource,
+        now,
+      });
+      status = gate.bookingStatus;
+      bookedAmount = gate.bookedAmount;
+      bookedCurrency = gate.bookedCurrency;
+      absorptionDecision = gate.absorption.decision;
+      providerCostVariance = decimalToInrNumber(gate.absorption.variance);
+      absorbedAmount = decimalToInrNumber(gate.absorption.absorptionAmount);
+      providerCostSource = gate.absorption.costSource;
+      providerCostVerifiedAt =
+        gate.absorption.decision === "PENDING_CHARGE" ? null : now;
+      holdReason = gate.absorption.holdReason;
+      providerCostAudit = appendProviderCostAudit(null, gate.auditEntry);
+    }
 
     const deliveryTargetStatus =
       status === "BOOKED" ? "BOOKED" : status === "FAILED" ? "FAILED" : "BOOKING";
@@ -557,12 +661,11 @@ export class BookingService {
         ? "Provider booking confirmed"
         : status === "FAILED"
           ? "Provider booking failed"
-          : "Provider booking outcome unknown";
-
-    const quoteSnapshot = mergeProviderMetadataIntoQuoteSnapshot(
-      input.booking.quoteSnapshot,
-      input.resolved.metadata,
-    );
+          : status === "HOLD"
+            ? "Provider cost exceeds absorption cap — operator review"
+            : status === "PENDING_COST"
+              ? "Provider freight pending reconciliation"
+              : "Provider booking outcome unknown";
 
     const finalized = await this.deliveryRepo.withTransaction(async (tx) => {
       const booking = await this.bookingRepo.finalizeBooking(
@@ -572,14 +675,21 @@ export class BookingService {
           providerOrderId: input.resolved.providerOrderId,
           providerReference: input.resolved.providerReference,
           providerStatus: input.resolved.providerStatus,
-          bookedAmount: input.resolved.bookedAmount,
-          bookedCurrency: input.resolved.bookedCurrency,
+          bookedAmount,
+          bookedCurrency,
           quoteSnapshot,
           unknownOutcome: status === "UNKNOWN",
           failureCode: input.resolved.failureCode,
           failureMessage: input.resolved.failureMessage,
-          bookedAt: input.resolved.bookedAt ?? (status === "BOOKED" ? now : null),
+          bookedAt: status === "BOOKED" ? (input.resolved.bookedAt ?? now) : null,
           failedAt: status === "FAILED" ? now : null,
+          absorptionDecision,
+          providerCostVariance,
+          absorbedAmount,
+          providerCostSource,
+          providerCostVerifiedAt,
+          holdReason,
+          providerCostAudit,
         },
         tx,
       );
@@ -598,6 +708,7 @@ export class BookingService {
               providerOrderId: booking.providerOrderId,
               failureCode: booking.failureCode,
               unknownOutcome: booking.unknownOutcome,
+              absorptionDecision: booking.absorptionDecision,
             },
           },
           tx,
@@ -607,6 +718,26 @@ export class BookingService {
       return booking;
     });
 
+    if (
+      status === "BOOKED" &&
+      absorptionDecision === "ABSORBED" &&
+      absorbedAmount != null &&
+      absorbedAmount > 0
+    ) {
+      const payment = await this.paymentRepo.findByDeliveryId(input.deliveryId);
+      if (payment) {
+        await recordProviderCostAbsorptionLedger({
+          paymentRepo: this.paymentRepo,
+          deliveryId: input.deliveryId,
+          paymentId: payment.id,
+          bookingId: finalized.id,
+          absorbedAmount,
+          isOperatorFinanceTest: payment.isOperatorFinanceTest,
+          metadata: { source: providerCostSource },
+        });
+      }
+    }
+
     logger.info(
       {
         requestId: input.requestId,
@@ -615,12 +746,17 @@ export class BookingService {
         providerCode: finalized.providerCode,
         status: finalized.status,
         providerOrderId: finalized.providerOrderId,
+        absorptionDecision: finalized.absorptionDecision,
       },
       status === "BOOKED"
         ? "booking_provider_succeeded"
         : status === "FAILED"
           ? "booking_provider_failed"
-          : "booking_provider_unknown",
+          : status === "HOLD"
+            ? "booking_provider_cost_hold"
+            : status === "PENDING_COST"
+              ? "booking_provider_cost_pending"
+              : "booking_provider_unknown",
     );
 
     return finalized;
@@ -743,9 +879,10 @@ export class BookingService {
         responsePayload: response,
       });
     } catch (error) {
-      const target = error instanceof Prisma.PrismaClientKnownRequestError
-        ? error.meta?.target
-        : undefined;
+      const target =
+        error instanceof Prisma.PrismaClientKnownRequestError
+          ? error.meta?.target
+          : undefined;
       const isUniqueKeyViolation =
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2002" &&

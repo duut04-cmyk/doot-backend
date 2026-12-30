@@ -10,11 +10,15 @@ export type CreateProviderWebhookEventInput = {
   providerEventKey: string;
   providerOrderId: string | null;
   providerDeliveryId: string | null;
+  deliveryId?: string | null;
+  correlationId?: string | null;
   eventDatetime: Date;
   signatureVerified: boolean;
   payloadHash: string;
   payload: unknown;
-  normalizedEvent: NormalizedProviderWebhookEvent;
+  normalizedEvent: NormalizedProviderWebhookEvent | null;
+  processingStatus?: ProviderWebhookProcessingStatus;
+  processingError?: string | null;
 };
 
 export type ProviderWebhookEventDto = ProviderWebhookEventRecord;

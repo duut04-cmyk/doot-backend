@@ -39,6 +39,10 @@ import {
   shiprocketHyperlocalServiceabilityService,
 } from "./shiprocket-hyperlocal.serviceability.js";
 import {
+  ShiprocketAccountService,
+  shiprocketAccountService,
+} from "./shiprocket-account.service.js";
+import {
   ShiprocketLifecycleService,
   shiprocketLifecycleService,
 } from "./shiprocket-lifecycle.service.js";
@@ -118,6 +122,7 @@ export class ShiprocketProviderAdapter implements ProviderHyperlocalRatesAdapter
     private readonly auth: ShiprocketAuthService = shiprocketAuthService,
     private readonly booking: ShiprocketBookingService = shiprocketBookingService,
     private readonly lifecycle: ShiprocketLifecycleService = shiprocketLifecycleService,
+    private readonly account: ShiprocketAccountService = shiprocketAccountService,
   ) {
     this.metadata = {
       providerCode: SHIPROCKET_PROVIDER_CODE,
@@ -230,10 +235,20 @@ export class ShiprocketProviderAdapter implements ProviderHyperlocalRatesAdapter
         config: ctx.config,
         requestId: ctx.requestId,
       });
+      let walletNote: string | null = null;
+      try {
+        const wallet = await this.account.getWalletBalance(ctx);
+        walletNote =
+          wallet.balanceAmount === null
+            ? "Wallet balance response received without parseable amount."
+            : `Wallet balance (INR): ${wallet.balanceAmount}`;
+      } catch {
+        walletNote = "Wallet balance check failed; auth token is still valid.";
+      }
       return {
         healthy: true,
         checkedAt,
-        message: null,
+        message: walletNote,
       };
     } catch (error) {
       const message =

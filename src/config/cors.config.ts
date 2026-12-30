@@ -6,6 +6,65 @@ export const DEFAULT_DEV_CORS_ORIGINS = [
   "http://127.0.0.1:3000",
 ] as const;
 
+/**
+ * Validates an exact browser Origin representation: scheme + host + optional port,
+ * with no path, query, fragment, credentials, wildcard, or trailing slash.
+ */
+export function isValidCorsOrigin(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.origin === value &&
+      parsed.username === "" &&
+      parsed.password === "" &&
+      !parsed.hostname.includes("*")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Production URLs must use HTTPS, have no embedded credentials, and must not
+ * point at loopback or development-only hostnames.
+ */
+export function isSecureProductionUrl(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return false;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    return (
+      hostname !== "localhost" &&
+      hostname !== "127.0.0.1" &&
+      hostname !== "::1" &&
+      hostname !== "[::1]" &&
+      !hostname.endsWith(".localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Production browser origins must be exact HTTPS origins that are not local.
+ */
+export function isSecureProductionOrigin(value: string | undefined): boolean {
+  return Boolean(value && isValidCorsOrigin(value) && isSecureProductionUrl(value));
+}
+
 export function resolveCorsAllowedOrigins(
   frontendUrl?: string,
   adminFrontendUrl?: string,

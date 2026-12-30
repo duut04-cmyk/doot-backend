@@ -18,7 +18,10 @@ import type {
   ListPaymentsQuery,
   ListRefundsQuery,
 } from "./admin-finance.schema.js";
-import { toFinanceWindowDto } from "./admin-finance.schema.js";
+import {
+  parseFinanceReportingScope,
+  toFinanceWindowDto,
+} from "./admin-finance.schema.js";
 import { buildFinanceTimeseries } from "./admin-finance.timeseries.js";
 import type {
   AdminFinanceSummaryDto,
@@ -93,6 +96,7 @@ export class AdminFinanceService {
       expiredAt: row.expiredAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      isOperatorFinanceTest: row.isOperatorFinanceTest,
       pricingBreakdown: mapPricingBreakdownFromPaymentSource(row.pricingSource),
       providerQuoteBooked: booking
         ? {
@@ -110,7 +114,7 @@ export class AdminFinanceService {
             bookingStatus: booking.status,
             providerCode: booking.providerCode,
             disclaimer:
-              "Quoted/booked figures are not actual invoiced provider cost or payout.",
+              "Quoted is orchestration provider estimate; bookedAmount is reconciled provider freight when available. Absorbed variance is ledgered as PROVIDER_COST_ABSORPTION and does not change customer payable. Statement/invoice may still adjust later.",
           }
         : null,
       attempts: row.attempts.map((attempt) => this.repository.mapAttempt(attempt)),
@@ -124,6 +128,11 @@ export class AdminFinanceService {
         status: refund.status,
         reasonCode: refund.reasonCode,
         gatewayRefundId: refund.gatewayRefundId,
+        failureCode: refund.failureCode,
+        failureMessage: refund.failureMessage,
+        reconciliationAttempts: refund.reconciliationAttempts,
+        lastReconciledAt: refund.lastReconciledAt?.toISOString() ?? null,
+        nextReconciliationAt: refund.nextReconciliationAt?.toISOString() ?? null,
         requestedAt: refund.requestedAt.toISOString(),
         processedAt: refund.processedAt?.toISOString() ?? null,
       })),
@@ -135,7 +144,9 @@ export class AdminFinanceService {
 
   async getSummary(
     window: FinanceWindow,
+    query: { includeTestTransactions?: boolean } = {},
   ): Promise<{ success: true; data: AdminFinanceSummaryDto }> {
+    const scope = parseFinanceReportingScope(query);
     const [
       collectionsAgg,
       successfulRefundsAgg,
@@ -144,12 +155,12 @@ export class AdminFinanceService {
       lifetimeCollectedAgg,
       lifetimeRefundsAgg,
     ] = await Promise.all([
-      this.repository.aggregatePaidCollections(window),
-      this.repository.aggregateSuccessfulRefunds(window),
-      this.repository.aggregatePendingRefundsInWindow(window),
-      this.repository.aggregateFailedRefundsInWindow(window),
-      this.repository.aggregateLifetimePaidCollections(),
-      this.repository.aggregateLifetimeSuccessfulRefunds(),
+      this.repository.aggregatePaidCollections(window, scope),
+      this.repository.aggregateSuccessfulRefunds(window, scope),
+      this.repository.aggregatePendingRefundsInWindow(window, scope),
+      this.repository.aggregateFailedRefundsInWindow(window, scope),
+      this.repository.aggregateLifetimePaidCollections(scope),
+      this.repository.aggregateLifetimeSuccessfulRefunds(scope),
     ]);
 
     const collectionsTotal = decimalToMoneyString(collectionsAgg._sum.amount);
@@ -225,10 +236,12 @@ export class AdminFinanceService {
   async getTimeseries(input: {
     window: FinanceWindow;
     granularity: FinanceTimeseriesGranularity;
+    includeTestTransactions?: boolean;
   }): Promise<{ success: true; data: AdminFinanceTimeseriesDto }> {
+    const scope = parseFinanceReportingScope(input);
     const [collections, successfulRefunds] = await Promise.all([
-      this.repository.loadTimeseriesCollections(input.window),
-      this.repository.loadTimeseriesSuccessfulRefunds(input.window),
+      this.repository.loadTimeseriesCollections(input.window, scope),
+      this.repository.loadTimeseriesSuccessfulRefunds(input.window, scope),
     ]);
 
     const points = buildFinanceTimeseries({
@@ -253,10 +266,16 @@ export class AdminFinanceService {
     };
   }
 
-  async getReconciliation(input: { window: FinanceWindow | null; issueLimit: number }) {
+  async getReconciliation(input: {
+    window: FinanceWindow | null;
+    issueLimit: number;
+    includeTestTransactions?: boolean;
+  }) {
+    const scope = parseFinanceReportingScope(input);
     const data = await this.repository.loadReconciliationData(
       input.window,
       Math.max(input.issueLimit * 2, 100),
+      scope,
     );
     const result = runInternalReconciliation({
       window: input.window,
@@ -276,6 +295,7 @@ export class AdminFinanceService {
       paidFrom: query.paidFrom ? new Date(query.paidFrom) : undefined,
       paidToExclusive: query.paidTo ? new Date(query.paidTo) : undefined,
       search: query.search,
+      reportingScope: parseFinanceReportingScope(query),
     };
   }
 
@@ -289,6 +309,7 @@ export class AdminFinanceService {
       requestedToExclusive: query.requestedTo ? new Date(query.requestedTo) : undefined,
       activityFrom: query.activityFrom ? new Date(query.activityFrom) : undefined,
       activityToExclusive: query.activityTo ? new Date(query.activityTo) : undefined,
+      reportingScope: parseFinanceReportingScope(query),
     };
   }
 }

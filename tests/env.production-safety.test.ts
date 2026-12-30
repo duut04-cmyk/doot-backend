@@ -164,6 +164,24 @@ describe("production environment safety", () => {
     }
   });
 
+  it.each([
+    ["CASHFREE_RETURN_URL", "http://app.example.com/checkout/success"],
+    ["CASHFREE_RETURN_URL", "https://localhost:3000/checkout/success"],
+    ["CASHFREE_NOTIFY_URL", "http://api.example.com/api/v1/payment/webhook"],
+    ["CASHFREE_NOTIFY_URL", "https://127.0.0.1:5000/api/v1/payment/webhook"],
+  ])("rejects non-HTTPS or local production URL %s=%s", (field, value) => {
+    const parsed = envSchema.safeParse({
+      ...baseSafeProductionEnv,
+      [field]: value,
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((issue) => issue.path.includes(field))).toBe(
+        true,
+      );
+    }
+  });
+
   it("allows intentional mock/stub configuration in test", () => {
     const parsed = envSchema.safeParse({
       NODE_ENV: "test",

@@ -92,6 +92,7 @@ export type OrchestrationOptionDto = {
   score: number;
   scoreBreakdown: ScoreBreakdown;
   selectionReason: string;
+  controlledFirstLiveSelection: boolean;
   quoteSnapshot: Record<string, unknown>;
   availabilitySnapshot: Record<string, unknown> | null;
   etaSnapshot: Record<string, unknown> | null;
@@ -121,7 +122,9 @@ export type CustomerSelectedOptionDto = {
     /** Provider quote (excludes platform fee and GST). */
     amount: number;
     currency: string;
+    /** Persisted customer pricing applied when this quote snapshot was enriched. */
     customerPayableAmount?: number;
+    platformFeePercent?: number;
     platformFeeAmount?: number;
     gstAmount?: number;
   };

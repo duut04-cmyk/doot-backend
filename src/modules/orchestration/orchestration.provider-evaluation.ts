@@ -24,11 +24,9 @@ import type { AvailabilityResult } from "../provider/contracts/availability.js";
 import type { NormalizedQuote } from "../provider/contracts/quote.js";
 import type { NormalizedServiceabilityResult } from "../provider/contracts/serviceability.js";
 import type { ProviderWithRelations } from "../provider/provider.repository.js";
-import {
-  applyCancellationPolicyEligibility,
-  resolveCancellationPolicy,
-} from "./orchestration.cancellation-policy.js";
+import { resolveCancellationPolicy } from "./orchestration.cancellation-policy.js";
 import { EXCLUSION_REASONS } from "./orchestration.constants.js";
+import { buildProviderEvaluationOutcome } from "./orchestration.build-provider-evaluation-outcome.js";
 import {
   evaluatePreAdapterCompatibility,
   providerHasCapability,
@@ -160,7 +158,7 @@ export class OrchestrationProviderEvaluationService {
             },
             cancellationPolicy: hyperlocal.cancellationPolicy,
           };
-          return this.buildOutcome(signals);
+          return buildProviderEvaluationOutcome(signals);
         });
         if (outcomes.length === 0) {
           const signals: ProviderEvaluationOutcome["signals"] = {
@@ -181,7 +179,7 @@ export class OrchestrationProviderEvaluationService {
             providerMetadata: sharedMetadata,
             cancellationPolicy: hyperlocal.cancellationPolicy,
           };
-          return this.buildOutcome(signals);
+          return buildProviderEvaluationOutcome(signals);
         }
         return outcomes;
       }
@@ -264,7 +262,7 @@ export class OrchestrationProviderEvaluationService {
         executor: this.executor,
       });
 
-      return this.buildOutcome(baseSignals);
+      return buildProviderEvaluationOutcome(baseSignals);
     } catch (error) {
       const category = this.extractErrorCategory(error);
       if (
@@ -285,74 +283,6 @@ export class OrchestrationProviderEvaluationService {
       }
       return this.errorOutcome(baseSignals, category);
     }
-  }
-
-  private buildOutcome(
-    signals: ProviderEvaluationOutcome["signals"],
-  ): ProviderEvaluationOutcome {
-    const exclusionReasons: string[] = [];
-
-    if (signals.serviceability && !signals.serviceability.serviceable) {
-      exclusionReasons.push(EXCLUSION_REASONS.ROUTE_NOT_SERVICEABLE);
-    }
-
-    if (signals.quote && !signals.quote.available) {
-      exclusionReasons.push(EXCLUSION_REASONS.QUOTE_UNAVAILABLE);
-    }
-
-    if (
-      signals.availability?.known === true &&
-      signals.availability.available === false
-    ) {
-      exclusionReasons.push(EXCLUSION_REASONS.NO_DRIVER_AVAILABILITY);
-    }
-
-    const withCancellation = applyCancellationPolicyEligibility({
-      policy: signals.cancellationPolicy ?? {
-        supported: false,
-        allowedBeforePickup: false,
-        allowedAfterPickup: false,
-        fee: { type: "UNKNOWN" },
-        conditions: [],
-        policyKnown: false,
-        source: "UNKNOWN",
-      },
-      exclusionReasons,
-    });
-
-    if (withCancellation.length > 0) {
-      return {
-        status: "INELIGIBLE",
-        signals,
-        exclusionReasons: withCancellation,
-        eligibilityReasons: [],
-        errorCategory: null,
-        score: null,
-        scoreBreakdown: null,
-      };
-    }
-
-    if (!signals.quote?.available || !signals.serviceability?.serviceable) {
-      return {
-        status: "INELIGIBLE",
-        signals,
-        exclusionReasons: [EXCLUSION_REASONS.QUOTE_UNAVAILABLE],
-        eligibilityReasons: [],
-        errorCategory: null,
-        score: null,
-        scoreBreakdown: null,
-      };
-    }
-
-    return {
-      status: "ELIGIBLE",
-      signals,
-      exclusionReasons: [],
-      eligibilityReasons: ["PROVIDER_ELIGIBLE"],
-      errorCategory: null,
-      score: null,
-      scoreBreakdown: null,
-    };
   }
 
   private errorOutcome(

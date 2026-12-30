@@ -17,12 +17,12 @@ import { env } from "../src/config/env.js";
 
 describe("client IP / trust proxy parsing", () => {
   it("uses the right-most forwarded entry for a single trusted proxy", () => {
-    expect(
-      selectClientIpFromForwardedFor("1.2.3.4, 203.0.113.9", 1),
-    ).toBe("203.0.113.9");
-    expect(
-      selectClientIpFromForwardedFor("spoofed, 198.51.100.7", 1),
-    ).toBe("198.51.100.7");
+    expect(selectClientIpFromForwardedFor("1.2.3.4, 203.0.113.9", 1)).toBe(
+      "203.0.113.9",
+    );
+    expect(selectClientIpFromForwardedFor("spoofed, 198.51.100.7", 1)).toBe(
+      "198.51.100.7",
+    );
   });
 
   it("walks trusted proxy hops from the right", () => {
@@ -32,12 +32,10 @@ describe("client IP / trust proxy parsing", () => {
   });
 
   it("normalizes IPv6 and port forms and rejects malformed entries", () => {
-    expect(
-      selectClientIpFromForwardedFor("[2001:db8::2]:443, 203.0.113.9", 1),
-    ).toBe("203.0.113.9");
-    expect(selectClientIpFromForwardedFor("203.0.113.1:5555", 1)).toBe(
-      "203.0.113.1",
+    expect(selectClientIpFromForwardedFor("[2001:db8::2]:443, 203.0.113.9", 1)).toBe(
+      "203.0.113.9",
     );
+    expect(selectClientIpFromForwardedFor("203.0.113.1:5555", 1)).toBe("203.0.113.1");
     expect(selectClientIpFromForwardedFor("203.0.113.9, not-an-ip", 1)).toBeNull();
     expect(selectClientIpFromForwardedFor("203.0.113.9", 0)).toBeNull();
   });
@@ -107,10 +105,12 @@ describe("Redis-backed rate limiting", () => {
     };
     const store = new RedisRateLimitStore(client);
 
-    await expect(store.consume("ip:login:203.0.113.9", { windowMs: 60_000, max: 2 }))
-      .resolves.toEqual({ allowed: true, retryAfterSeconds: 0 });
-    await expect(store.consume("ip:login:203.0.113.9", { windowMs: 60_000, max: 2 }))
-      .resolves.toEqual({ allowed: true, retryAfterSeconds: 0 });
+    await expect(
+      store.consume("ip:login:203.0.113.9", { windowMs: 60_000, max: 2 }),
+    ).resolves.toEqual({ allowed: true, retryAfterSeconds: 0 });
+    await expect(
+      store.consume("ip:login:203.0.113.9", { windowMs: 60_000, max: 2 }),
+    ).resolves.toEqual({ allowed: true, retryAfterSeconds: 0 });
     const blocked = await store.consume("ip:login:203.0.113.9", {
       windowMs: 60_000,
       max: 2,
@@ -121,6 +121,38 @@ describe("Redis-backed rate limiting", () => {
     expect((client.eval as ReturnType<typeof vi.fn>).mock.calls[0]?.[2]).toBe(
       "dutt:ratelimit:ip:login:203.0.113.9",
     );
+  });
+
+  it("shares atomic counters across multiple Redis-backed store instances", async () => {
+    const sharedCounts = new Map<string, number>();
+    const makeClient = (): RateLimitRedisClient => ({
+      eval: vi.fn(async (_script, _numKeys, key, windowMs, max) => {
+        const name = String(key);
+        const next = (sharedCounts.get(name) ?? 0) + 1;
+        sharedCounts.set(name, next);
+        return next > Number(max) ? [0, Number(windowMs)] : [1, Number(windowMs)];
+      }),
+    });
+    const instanceA = new RedisRateLimitStore(makeClient());
+    const instanceB = new RedisRateLimitStore(makeClient());
+    const window = { windowMs: 60_000, max: 2 };
+
+    await expect(instanceA.consume("ip:multi:203.0.113.9", window)).resolves.toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+    await expect(instanceB.consume("ip:multi:203.0.113.9", window)).resolves.toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+    const blocked = await instanceB.consume("ip:multi:203.0.113.9", window);
+    expect(blocked).toEqual({ allowed: false, retryAfterSeconds: 60 });
+    expect(sharedCounts.get("dutt:ratelimit:ip:multi:203.0.113.9")).toBe(3);
+
+    await expect(instanceA.consume("ip:multi:203.0.113.10", window)).resolves.toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
   });
 
   it("falls back to the local store when Redis fails instead of silently allowing unlimited requests", async () => {
@@ -160,10 +192,10 @@ describe("Redis-backed rate limiting", () => {
 
     expect(response.status).toBe(429);
     expect(response.headers["retry-after"]).toBe("42");
-    expect(store.consume).toHaveBeenCalledWith(
-      "ip:redis-test:203.0.113.9",
-      { windowMs: 60_000, max: 1 },
-    );
+    expect(store.consume).toHaveBeenCalledWith("ip:redis-test:203.0.113.9", {
+      windowMs: 60_000,
+      max: 1,
+    });
   });
 
   it("does not let spoofed left-most X-Forwarded-For entries bypass IP limits", async () => {

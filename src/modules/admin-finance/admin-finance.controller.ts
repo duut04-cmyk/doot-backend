@@ -38,7 +38,7 @@ export class AdminFinanceController {
     try {
       const query = req.query as unknown as FinanceRangeQuery;
       const window = parseFinanceRange(query);
-      const result = await this.service.getSummary(window);
+      const result = await this.service.getSummary(window, query);
       res.status(200).json(result);
     } catch (error) {
       next(error);
@@ -84,6 +84,7 @@ export class AdminFinanceController {
       const result = await this.service.getTimeseries({
         window,
         granularity: query.granularity,
+        includeTestTransactions: query.includeTestTransactions,
       });
       res.status(200).json(result);
     } catch (error) {
@@ -100,11 +101,16 @@ export class AdminFinanceController {
       const query = req.query as unknown as FinanceReconciliationQuery;
       const window =
         query.from && query.to
-          ? parseFinanceRange({ from: query.from, to: query.to })
+          ? parseFinanceRange({
+              from: query.from,
+              to: query.to,
+              includeTestTransactions: query.includeTestTransactions,
+            })
           : null;
       const result = await this.service.getReconciliation({
         window,
         issueLimit: query.limit,
+        includeTestTransactions: query.includeTestTransactions,
       });
       res.status(200).json(result);
     } catch (error) {

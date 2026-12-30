@@ -3,6 +3,8 @@ import { join } from "node:path";
 import type { ProviderHttpRequest } from "../provider-http-client.js";
 import { resolveProviderRequestUrl } from "../provider-http-client.js";
 import type { ProviderRuntimeConfig } from "../provider-config.types.js";
+import { redactProviderApiJson } from "../provider-api-redaction.js";
+import { extractIdsFromHttpBodies } from "../provider-api-extract-ids.js";
 import { SHIPROCKET_PROVIDER_CODE } from "./shiprocket.constants.js";
 
 const REDACTED_HEADER_NAMES = new Set([
@@ -10,47 +12,6 @@ const REDACTED_HEADER_NAMES = new Set([
   "x-api-key",
   "api-key",
   "x-auth-token",
-]);
-
-const REDACT_JSON_KEYS = new Set([
-  "authorization",
-  "token",
-  "password",
-  "api_key",
-  "apikey",
-  "x-api-key",
-]);
-
-const MASK_IDENTIFIER_JSON_KEYS = new Set([
-  "billing_customer_name",
-  "shipping_customer_name",
-  "customer_name",
-  "billing_phone",
-  "shipping_phone",
-  "phone",
-  "billing_email",
-  "shipping_email",
-  "email",
-]);
-
-const REDACT_ADDRESS_KEYS = new Set([
-  "billing_address",
-  "shipping_address",
-  "address",
-  "address_1",
-  "address_2",
-  "pickup_address",
-  "delivery_address",
-  "drop_address",
-]);
-
-const REDACT_COORD_KEYS = new Set(["latitude", "longitude", "lat", "lng"]);
-
-const PRESERVE_NAME_KEYS = new Set([
-  "courier_name",
-  "status",
-  "track_status",
-  "package_type",
 ]);
 
 export type ShiprocketLiveLifecycleHttpExchangeOutcome =
@@ -134,8 +95,8 @@ export async function createShiprocketLiveLifecycleArtifactRecorder(input: {
         sequence,
         ...exchange,
         sanitizedHeaders: sanitizeHeaders(exchange.sanitizedHeaders),
-        requestBody: redactArtifactJson(exchange.requestBody),
-        responseBody: redactArtifactJson(exchange.responseBody),
+        requestBody: redactProviderApiJson(exchange.requestBody),
+        responseBody: redactProviderApiJson(exchange.responseBody),
       };
       const base = `${String(sequence).padStart(3, "0")}-${slugifyPath(exchange.path)}`;
       await writeFile(
@@ -170,101 +131,9 @@ export function sanitizeHeaders(
   return output;
 }
 
-function classifyRedactArtifactKey(
-  key: string,
-): "secret" | "mask" | "address" | "coord" | "none" {
-  const lower = key.toLowerCase();
-  if (REDACT_JSON_KEYS.has(lower)) {
-    return "secret";
-  }
-  if (REDACT_COORD_KEYS.has(lower)) {
-    return "coord";
-  }
-  if (REDACT_ADDRESS_KEYS.has(lower)) {
-    return "address";
-  }
-  if (MASK_IDENTIFIER_JSON_KEYS.has(lower)) {
-    return "mask";
-  }
-  if (PRESERVE_NAME_KEYS.has(lower)) {
-    return "none";
-  }
-  if (lower.endsWith("_phone") || lower.endsWith("_mobile") || lower === "mobile") {
-    return "mask";
-  }
-  if (lower.endsWith("_email") || lower === "email") {
-    return "mask";
-  }
-  if (lower.includes("address") && !lower.includes("address_id")) {
-    return "address";
-  }
-  if (
-    lower.endsWith("_name") ||
-    lower === "contact_name" ||
-    lower === "first_name" ||
-    lower === "last_name"
-  ) {
-    return "mask";
-  }
-  if (lower === "pickup" || lower === "drop" || lower === "contact") {
-    return "none";
-  }
-  return "none";
-}
+export { redactProviderApiJson as redactArtifactJson } from "../provider-api-redaction.js";
 
-export function redactArtifactJson(value: unknown, depth = 0): unknown {
-  if (depth > 32) {
-    return "[truncated]";
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactArtifactJson(item, depth + 1));
-  }
-  if (value && typeof value === "object") {
-    const output: Record<string, unknown> = {};
-    const record = value as Record<string, unknown>;
-    for (const [key, nested] of Object.entries(record)) {
-      const lower = key.toLowerCase();
-      if (
-        lower === "name" &&
-        ("sku" in record || "selling_price" in record || "units" in record)
-      ) {
-        output[key] = nested;
-        continue;
-      }
-      const kind = classifyRedactArtifactKey(key);
-      if (kind === "secret") {
-        output[key] = "[REDACTED]";
-        continue;
-      }
-      if (kind === "coord") {
-        output[key] = "[REDACTED_COORD]";
-        continue;
-      }
-      if (kind === "address" && typeof nested === "string") {
-        output[key] = "[REDACTED_ADDRESS]";
-        continue;
-      }
-      if (kind === "mask") {
-        output[key] =
-          typeof nested === "string" || typeof nested === "number"
-            ? maskIdentifier(String(nested))
-            : "[REDACTED]";
-        continue;
-      }
-      output[key] = redactArtifactJson(nested, depth + 1);
-    }
-    return output;
-  }
-  return value;
-}
-
-function maskIdentifier(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length <= 4) {
-    return "****";
-  }
-  return `${trimmed.slice(0, 2)}***${trimmed.slice(-2)}`;
-}
+export { extractIdsFromHttpBodies } from "../provider-api-extract-ids.js";
 
 function slugifyPath(path: string): string {
   return (
@@ -273,43 +142,6 @@ function slugifyPath(path: string): string {
       .replace(/[/:?&=]+/g, "-")
       .slice(0, 80) || "root"
   );
-}
-
-export function extractIdsFromHttpBodies(input: {
-  requestBody: unknown;
-  responseBody: unknown;
-}): ShiprocketLiveLifecycleHttpExchange["extractedIds"] {
-  const req = asRecord(input.requestBody);
-  const res = asRecord(input.responseBody);
-  const data = asRecord(res.data);
-
-  const shipmentFromReq = req.shipment_id;
-  const courierFromReq = req.courier_id;
-
-  return {
-    providerOrderId: pickString(res.order_id, data.id, res.id),
-    shipmentId: pickString(res.shipment_id, data.shipment_id, shipmentFromReq),
-    awb: pickString(res.awb_code, res.awb, data.awb_code),
-    courierId: pickString(res.courier_id, data.courier_id, courierFromReq),
-  };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function pickString(...candidates: unknown[]): string | null {
-  for (const value of candidates) {
-    if (typeof value === "string" && value.trim().length > 0) {
-      return value.trim();
-    }
-    if (typeof value === "number" && Number.isFinite(value)) {
-      return String(value);
-    }
-  }
-  return null;
 }
 
 export async function maybeRecordShiprocketHttpExchange(input: {

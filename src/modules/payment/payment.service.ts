@@ -1,4 +1,9 @@
-import type { PaymentGatewayCode, PaymentStatus, UserRole } from "@prisma/client";
+import type {
+  PaymentGatewayCode,
+  PaymentStatus,
+  RefundStatus,
+  UserRole,
+} from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../core/errors/app-error.js";
@@ -20,13 +25,19 @@ import {
 } from "../orchestration/orchestration.repository.js";
 import { authRepository } from "../auth/auth.repository.js";
 import { getPaymentGateway } from "./gateways/payment-gateway.registry.js";
+import { classifyRefundGatewayError } from "./gateways/refund-gateway-outcome.js";
 import {
   assertPaymentGatewayReady,
   resolveActivePaymentGatewayCode,
 } from "./payment-gateway.config.js";
 import {
   DEFAULT_PAYMENT_CURRENCY,
+  DEFAULT_REFUND_RECONCILIATION_BATCH_SIZE,
+  DEFAULT_REFUND_RECONCILIATION_RETRY_BASE_MS,
+  DEFAULT_REFUND_RECONCILIATION_RETRY_MAX_MS,
+  MAX_REFUND_RECONCILIATION_BATCH_SIZE,
   PAYMENT_READY_DELIVERY_STATUSES,
+  computeRefundReconciliationNextAttemptAt,
   ledgerIdempotencyKeyForPaymentSuccess,
   ledgerIdempotencyKeyForRefund,
 } from "./payment.constants.js";
@@ -44,6 +55,16 @@ import type {
   RefundDto,
 } from "./payment.types.js";
 import { canTransitionPayment, canTransitionRefund } from "./payment.transitions.js";
+import type { ControlledFirstLiveOperatorAuthorization } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live-operator-auth.js";
+import {
+  assertControlledFirstLiveOperatorStubPaymentAllowed,
+  isControlledFirstLiveOperatorAuthorization,
+  issueControlledFirstLiveOperatorAuthorizationFromFirstLiveBookConfirm,
+  rejectCustomerControlledFirstLiveAccess,
+} from "../provider/adapters/shiprocket/shiprocket-controlled-first-live-operator-auth.js";
+import { isControlledFirstLiveOrchestrationOption } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live.selection.js";
+import { toDeliveryDetailDto } from "../delivery/delivery.repository.js";
+import { env } from "../../config/env.js";
 
 const ACTIVE_CREATE_STATUSES = new Set<PaymentStatus>(["CREATED", "PENDING"]);
 
@@ -70,6 +91,20 @@ function isRefundIdempotencyKeyConflict(error: unknown): boolean {
   return Array.isArray(target) && target.includes("idempotencyKey");
 }
 
+function prismaUniqueTargetIncludes(error: unknown, field: string): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2002"
+  ) {
+    return false;
+  }
+  const target = error.meta?.target;
+  if (Array.isArray(target)) {
+    return target.includes(field);
+  }
+  return typeof target === "string" && target.includes(field);
+}
+
 export class PaymentService {
   constructor(
     private readonly paymentRepo: IPaymentRepository = paymentRepository,
@@ -85,7 +120,20 @@ export class PaymentService {
     requestId: string;
     idempotencyKey?: string;
     requestHash: string;
+    controlledFirstLiveOperatorAuthorization?: ControlledFirstLiveOperatorAuthorization;
   }) {
+    if (
+      input.controlledFirstLiveOperatorAuthorization !== undefined &&
+      !isControlledFirstLiveOperatorAuthorization(
+        input.controlledFirstLiveOperatorAuthorization,
+        { deliveryId: input.deliveryId, operation: "payment" },
+      )
+    ) {
+      throw new AppError("Invalid operator authorization context.", {
+        statusCode: 403,
+        code: ErrorCodes.FORBIDDEN,
+      });
+    }
     if (input.idempotencyKey) {
       const cached = await this.paymentRepo.findCreateIdempotency(
         input.userId,
@@ -100,6 +148,16 @@ export class PaymentService {
             statusCode: 409,
             code: ErrorCodes.IDEMPOTENCY_CONFLICT,
           });
+        }
+        // Return the freshest payment state (e.g. PAID after a reload) instead
+        // of replaying the stale snapshot captured on the first request.
+        const current = await this.paymentRepo.findByDeliveryId(input.deliveryId);
+        if (current) {
+          const latestAttempt = await this.paymentRepo.findLatestAttempt(current.id);
+          return {
+            success: true as const,
+            data: this.buildCreateResponse(current, latestAttempt),
+          };
         }
         return { success: true as const, data: cached.responsePayload };
       }
@@ -130,6 +188,11 @@ export class PaymentService {
       });
     }
 
+    await this.assertCustomerPaymentAllowedForDelivery({
+      deliveryId: input.deliveryId,
+      operatorAuthorization: input.controlledFirstLiveOperatorAuthorization,
+    });
+
     const pricing = await this.resolveAuthoritativePricing(input.deliveryId);
 
     assertPaymentGatewayReady(this.gatewayCode);
@@ -159,37 +222,74 @@ export class PaymentService {
       });
     }
 
-    let payment = await this.paymentRepo.withTransaction(async (tx) => {
-      const created = await this.paymentRepo.createPayment(
-        {
-          deliveryId: input.deliveryId,
-          customerId: delivery.customerId,
-          amount: pricing.amount,
-          currency: pricing.currency,
-          gateway: this.gatewayCode,
-          pricingSource: pricing.pricingSource,
-        },
-        tx,
-      );
-      const refreshed = await this.paymentRepo.findById(created.id, tx);
-      if (!refreshed) {
-        throw new AppError("Payment not found after creation.", {
-          statusCode: 500,
-          code: ErrorCodes.INTERNAL_ERROR,
+    const isOperatorFinanceTest =
+      input.controlledFirstLiveOperatorAuthorization !== undefined;
+
+    let payment: PaymentDto;
+    try {
+      payment = await this.paymentRepo.withTransaction(async (tx) => {
+        const created = await this.paymentRepo.createPayment(
+          {
+            deliveryId: input.deliveryId,
+            customerId: delivery.customerId,
+            amount: pricing.amount,
+            currency: pricing.currency,
+            gateway: this.gatewayCode,
+            pricingSource: pricing.pricingSource,
+            isOperatorFinanceTest,
+          },
+          tx,
+        );
+        const refreshed = await this.paymentRepo.findById(created.id, tx);
+        if (!refreshed) {
+          throw new AppError("Payment not found after creation.", {
+            statusCode: 500,
+            code: ErrorCodes.INTERNAL_ERROR,
+          });
+        }
+        return refreshed;
+      });
+    } catch (error) {
+      if (!prismaUniqueTargetIncludes(error, "deliveryId")) {
+        throw error;
+      }
+      // A concurrent request created the payment first (one payment row per
+      // delivery). Resolve it like the normal existing-payment path.
+      const raced = await this.paymentRepo.findByDeliveryId(input.deliveryId);
+      if (!raced) {
+        throw error;
+      }
+      if (!ACTIVE_CREATE_STATUSES.has(raced.status) && raced.status !== "PAID") {
+        throw new AppError("Payment already exists for this delivery.", {
+          statusCode: 409,
+          code: ErrorCodes.PAYMENT_ALREADY_EXISTS,
         });
       }
-      return refreshed;
-    });
+      payment = raced;
+    }
 
-    payment = await this.ensureGatewayCheckout({
-      payment,
-      deliveryId: input.deliveryId,
-      amount: pricing.amount,
-      currency: pricing.currency,
-      customerId: delivery.customerId,
-      customerReference: delivery.reference,
-      customerPhoneFallback: deliveryContactPhoneFallback(delivery),
-    });
+    if (
+      payment.status !== "CREATED" &&
+      payment.status !== "PENDING" &&
+      payment.status !== "PAID"
+    ) {
+      throw new AppError("Payment already exists for this delivery.", {
+        statusCode: 409,
+        code: ErrorCodes.PAYMENT_ALREADY_EXISTS,
+      });
+    }
+
+    if (this.needsCheckoutCompletion(payment)) {
+      payment = await this.ensureGatewayCheckout({
+        payment,
+        deliveryId: input.deliveryId,
+        amount: pricing.amount,
+        currency: pricing.currency,
+        customerId: delivery.customerId,
+        customerReference: delivery.reference,
+        customerPhoneFallback: deliveryContactPhoneFallback(delivery),
+      });
+    }
 
     const latestAttempt = await this.paymentRepo.findLatestAttempt(payment.id);
     const response = this.buildCreateResponse(payment, latestAttempt);
@@ -206,6 +306,92 @@ export class PaymentService {
     );
 
     return { success: true as const, data: response };
+  }
+
+  /**
+   * Operator-only STUB payment for controlled first-live deliveries (no HTTP surface).
+   * Uses the normal payment record + STUB auto-settle path; never invokes Cashfree.
+   */
+  async createStubPaymentForControlledFirstLiveOperator(input: {
+    deliveryId: string;
+    userId: string;
+    role: UserRole;
+    requestId: string;
+    confirmFirstLiveBook: string;
+    idempotencyKey?: string;
+    requestHash: string;
+  }) {
+    if (env.NODE_ENV === "production") {
+      throw new AppError(
+        "Controlled first-live operator payment is not permitted in production.",
+        {
+          statusCode: 403,
+          code: ErrorCodes.FORBIDDEN,
+        },
+      );
+    }
+
+    if (this.gatewayCode !== "STUB") {
+      throw new AppError(
+        "Controlled first-live operator payment requires the STUB payment gateway.",
+        {
+          statusCode: 422,
+          code: ErrorCodes.PAYMENT_GATEWAY_NOT_CONFIGURED,
+        },
+      );
+    }
+
+    const operatorAuthorization =
+      issueControlledFirstLiveOperatorAuthorizationFromFirstLiveBookConfirm({
+        confirmFirstLiveBook: input.confirmFirstLiveBook,
+        deliveryId: input.deliveryId,
+        operation: "payment",
+      });
+    if (!operatorAuthorization) {
+      throw new AppError("First-live operator payment confirmation is required.", {
+        statusCode: 422,
+        code: ErrorCodes.VALIDATION_ERROR,
+      });
+    }
+
+    const deliveryRecord = await this.deliveryRepo.findById(input.deliveryId);
+    if (!deliveryRecord) {
+      throw new AppError("Delivery not found.", {
+        statusCode: 404,
+        code: ErrorCodes.DELIVERY_NOT_FOUND,
+      });
+    }
+    const delivery = toDeliveryDetailDto(deliveryRecord);
+
+    const orchestration = await this.orchestrationRepo.findLatestCompletedByDeliveryId(
+      input.deliveryId,
+    );
+    const selectedOption = orchestration?.selectedOption;
+    if (!selectedOption || !isControlledFirstLiveOrchestrationOption(selectedOption)) {
+      throw new AppError(
+        "Operator STUB payment is only permitted for a controlled first-live Shiprocket selection.",
+        {
+          statusCode: 422,
+          code: ErrorCodes.PAYMENT_NOT_ALLOWED,
+        },
+      );
+    }
+
+    assertControlledFirstLiveOperatorStubPaymentAllowed({
+      delivery,
+      selectedOption,
+      operatorAuthorization,
+    });
+
+    return this.createPaymentForDelivery({
+      deliveryId: input.deliveryId,
+      userId: input.userId,
+      role: input.role,
+      requestId: input.requestId,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: input.requestHash,
+      controlledFirstLiveOperatorAuthorization: operatorAuthorization,
+    });
   }
 
   async getPaymentForDelivery(input: {
@@ -261,6 +447,8 @@ export class PaymentService {
     if (payment.status === "PAID") {
       return payment;
     }
+
+    await this.assertExternalPaymentSuccessAllowed(payment);
 
     if (!canTransitionPayment(payment.status, "PAID")) {
       throw new AppError("Invalid payment status transition.", {
@@ -334,6 +522,7 @@ export class PaymentService {
             currency: payment.currency,
             description: "Customer payment captured",
             idempotencyKey: ledgerKey,
+            isOperatorFinanceTest: payment.isOperatorFinanceTest,
           },
           tx,
         );
@@ -441,8 +630,33 @@ export class PaymentService {
     const merchantRefundId = buildMerchantRefundId(refund.id);
     const gateway = getPaymentGateway(payment.gateway);
 
+    // Move the refund to PENDING *before* calling the gateway. From here on the
+    // reservation is held until we receive an unambiguous gateway outcome, so a
+    // crash, timeout, or network failure can never release the capacity early.
+    // The merchant refund id is deterministic and is also the gateway's refund
+    // id, which makes the pending refund reconcilable and webhook-matchable.
+    const pending = await this.paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["REQUESTED"],
+      toStatus: "PENDING",
+      gatewayRefundId: merchantRefundId,
+      failureCode: null,
+      failureMessage: null,
+    });
+    if (!pending) {
+      const current = await this.paymentRepo.findRefundById(refund.id);
+      if (current) {
+        return current;
+      }
+      throw new AppError("Refund state changed before the gateway call.", {
+        statusCode: 409,
+        code: ErrorCodes.REFUND_INVALID_TRANSITION,
+      });
+    }
+
+    let gatewayResult;
     try {
-      const gatewayResult = await gateway.createRefund({
+      gatewayResult = await gateway.createRefund({
         paymentId: payment.id,
         gatewayOrderId,
         amount: input.amount,
@@ -451,44 +665,77 @@ export class PaymentService {
         idempotencyKey: input.idempotencyKey,
         refundNote: input.refundNote ?? input.reason ?? null,
       });
+    } catch (error) {
+      const classification = classifyRefundGatewayError(error);
 
-      const pending = await this.paymentRepo.updateRefundStatus({
+      if (!classification.ambiguous) {
+        // The gateway explicitly rejected the refund: no money moved, so the
+        // reservation can be released safely.
+        await this.markRefundFailed({
+          refundId: refund.id,
+          failureCode: classification.code ?? "GATEWAY_REFUND_REJECTED",
+          reason: classification.message,
+        });
+        if (error instanceof AppError) {
+          throw error;
+        }
+        throw new AppError("Payment gateway refund failed.", {
+          statusCode: 502,
+          code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
+        });
+      }
+
+      // The outcome is unknown. Keep the refund PENDING and the reservation
+      // held; reconciliation/webhooks will resolve it.
+      logger.warn(
+        {
+          paymentId: payment.id,
+          deliveryId: payment.deliveryId,
+          refundId: refund.id,
+          merchantRefundId,
+          gateway: payment.gateway,
+          err: classification.message,
+        },
+        "refund_outcome_unknown",
+      );
+      const unknown = await this.paymentRepo.updateRefundStatus({
         refundId: refund.id,
-        fromStatuses: ["REQUESTED"],
+        fromStatuses: ["PENDING"],
         toStatus: "PENDING",
+        gatewayRefundId: merchantRefundId,
+        failureCode: "GATEWAY_OUTCOME_UNKNOWN",
+        failureMessage: classification.message,
+      });
+      return unknown ?? pending;
+    }
+
+    // From here the gateway answer is authoritative and unambiguous. Local
+    // failures (e.g. capacity conflicts) must surface, not be reclassified.
+    if (gatewayResult.status === "SUCCESS") {
+      return this.markRefundSuccessful({
+        refundId: refund.id,
         gatewayRefundId: gatewayResult.gatewayRefundId,
         gatewayRefundReference: gatewayResult.gatewayRefundReference ?? null,
       });
+    }
 
-      if (gatewayResult.status === "SUCCESS") {
-        return this.markRefundSuccessful({
-          refundId: refund.id,
-          gatewayRefundId: gatewayResult.gatewayRefundId,
-          gatewayRefundReference: gatewayResult.gatewayRefundReference ?? null,
-        });
-      }
-
-      if (gatewayResult.status === "FAILED") {
-        return this.markRefundFailed({
-          refundId: refund.id,
-          reason: "Gateway reported refund failure.",
-        });
-      }
-
-      return pending ?? (await this.paymentRepo.findRefundById(refund.id))!;
-    } catch (error) {
-      await this.markRefundFailed({
+    if (gatewayResult.status === "FAILED") {
+      return this.markRefundFailed({
         refundId: refund.id,
-        reason: error instanceof Error ? error.message : "Gateway refund failed.",
-      }).catch(() => null);
-      if (error instanceof AppError) {
-        throw error;
-      }
-      throw new AppError("Payment gateway refund failed.", {
-        statusCode: 502,
-        code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
+        failureCode: "GATEWAY_REFUND_FAILED",
+        reason: "Gateway reported refund failure.",
       });
     }
+
+    const stillPending = await this.paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "PENDING",
+      gatewayRefundId: gatewayResult.gatewayRefundId ?? merchantRefundId,
+      gatewayRefundReference: gatewayResult.gatewayRefundReference ?? null,
+      lastReconciledAt: new Date(),
+    });
+    return stillPending ?? pending;
   }
 
   /**
@@ -596,6 +843,7 @@ export class PaymentService {
           reasonCode: input.reasonCode ?? null,
           reason: input.reason ?? null,
           status: "REQUESTED",
+          isOperatorFinanceTest: payment.isOperatorFinanceTest,
         },
         tx,
       );
@@ -604,7 +852,18 @@ export class PaymentService {
     });
   }
 
-  async reconcileRefundStatus(refundId: string): Promise<RefundDto> {
+  /**
+   * Query the gateway for a refund whose local outcome is not final.
+   * Never guesses: gateway/transport errors leave the refund PENDING.
+   */
+  async reconcileRefundStatus(
+    refundId: string,
+    options: {
+      retryBaseDelayMs?: number;
+      retryMaxDelayMs?: number;
+      now?: Date;
+    } = {},
+  ): Promise<RefundDto> {
     const refund = await this.paymentRepo.findRefundById(refundId);
     if (!refund) {
       throw new AppError("Refund not found.", {
@@ -612,23 +871,68 @@ export class PaymentService {
         code: ErrorCodes.REFUND_NOT_FOUND,
       });
     }
-    if (refund.status === "SUCCESS" || refund.status === "FAILED") {
+    if (
+      refund.status === "SUCCESS" ||
+      refund.status === "FAILED" ||
+      refund.status === "CANCELLED"
+    ) {
       return refund;
     }
+    const now = options.now ?? new Date();
+    const nextReconciliationAt = this.nextRefundReconciliationAt(
+      refund.reconciliationAttempts + 1,
+      now,
+      options,
+    );
     if (!refund.gatewayRefundId) {
-      return refund;
+      await this.recordRefundReconciliationAttempt(refund.id, {
+        failureCode: "MISSING_GATEWAY_REFUND_ID",
+        failureMessage: "Pending refund has no gateway refund id to reconcile.",
+        nextReconciliationAt,
+        now,
+      });
+      return (await this.paymentRepo.findRefundById(refund.id)) ?? refund;
     }
 
     const payment = await this.paymentRepo.findById(refund.paymentId);
     if (!payment?.gatewayOrderId) {
-      return refund;
+      await this.recordRefundReconciliationAttempt(refund.id, {
+        failureCode: "MISSING_GATEWAY_ORDER_ID",
+        failureMessage: "Payment has no gateway order id to reconcile the refund.",
+        nextReconciliationAt,
+        now,
+      });
+      return (await this.paymentRepo.findRefundById(refund.id)) ?? refund;
     }
 
     const gateway = getPaymentGateway(payment.gateway);
-    const status = await gateway.getRefundStatus({
-      gatewayOrderId: payment.gatewayOrderId,
-      gatewayRefundId: refund.gatewayRefundId,
-    });
+    let status;
+    try {
+      status = await gateway.getRefundStatus({
+        gatewayOrderId: payment.gatewayOrderId,
+        gatewayRefundId: refund.gatewayRefundId,
+      });
+    } catch (error) {
+      const classification = classifyRefundGatewayError(error);
+      logger.warn(
+        {
+          refundId: refund.id,
+          paymentId: refund.paymentId,
+          gateway: payment.gateway,
+          attemptsAfter: refund.reconciliationAttempts + 1,
+          nextReconciliationAt: nextReconciliationAt.toISOString(),
+          err: classification.message,
+        },
+        "refund_reconciliation_outcome_unknown",
+      );
+      await this.recordRefundReconciliationAttempt(refund.id, {
+        failureCode: "GATEWAY_OUTCOME_UNKNOWN",
+        failureMessage: classification.message,
+        nextReconciliationAt,
+        now,
+      });
+      throw error;
+    }
 
     if (status.status === "SUCCESS") {
       return this.markRefundSuccessful({
@@ -640,16 +944,155 @@ export class PaymentService {
     if (status.status === "FAILED") {
       return this.markRefundFailed({
         refundId: refund.id,
+        failureCode: "GATEWAY_REFUND_FAILED",
         reason: "Gateway reported refund failure on reconcile.",
       });
     }
-    return refund;
+
+    const updated = await this.paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "PENDING",
+      gatewayRefundId: status.gatewayRefundId ?? refund.gatewayRefundId,
+      gatewayRefundReference:
+        status.gatewayRefundReference ?? refund.gatewayRefundReference,
+      lastReconciledAt: now,
+      nextReconciliationAt,
+      incrementReconciliationAttempts: true,
+    });
+    return updated ?? refund;
+  }
+
+  /**
+   * Sweep due PENDING refunds and reconcile them against the gateway.
+   * Safe to run repeatedly and from multiple instances; per-refund failures
+   * are logged, backed off, and do not stop the rest of the batch.
+   */
+  async reconcilePendingRefunds(input?: {
+    limit?: number;
+    retryBaseDelayMs?: number;
+    retryMaxDelayMs?: number;
+    now?: Date;
+  }): Promise<{
+    examined: number;
+    succeeded: number;
+    failed: number;
+    stillPending: number;
+    errors: number;
+  }> {
+    const limit = Math.max(
+      1,
+      Math.min(
+        input?.limit ?? DEFAULT_REFUND_RECONCILIATION_BATCH_SIZE,
+        MAX_REFUND_RECONCILIATION_BATCH_SIZE,
+      ),
+    );
+    const now = input?.now ?? new Date();
+    const refunds = await this.paymentRepo.listPendingRefunds({ limit, now });
+    const summary = {
+      examined: 0,
+      succeeded: 0,
+      failed: 0,
+      stillPending: 0,
+      errors: 0,
+    };
+
+    for (const refund of refunds) {
+      summary.examined += 1;
+      try {
+        const result = await this.reconcileRefundStatus(refund.id, {
+          retryBaseDelayMs: input?.retryBaseDelayMs,
+          retryMaxDelayMs: input?.retryMaxDelayMs,
+          now,
+        });
+        if (result.status === "SUCCESS") {
+          summary.succeeded += 1;
+        } else if (result.status === "FAILED") {
+          summary.failed += 1;
+        } else {
+          summary.stillPending += 1;
+        }
+      } catch (error) {
+        summary.errors += 1;
+        logger.error(
+          {
+            refundId: refund.id,
+            paymentId: refund.paymentId,
+            attemptsAfter: refund.reconciliationAttempts + 1,
+            err: error instanceof Error ? error.message : "unknown",
+          },
+          "refund_reconciliation_sweep_failed",
+        );
+      }
+    }
+
+    if (summary.examined > 0) {
+      logger.info({ ...summary, limit }, "refund_reconciliation_sweep_completed");
+    }
+    return summary;
+  }
+
+  private nextRefundReconciliationAt(
+    attemptsAfter: number,
+    now: Date,
+    options: { retryBaseDelayMs?: number; retryMaxDelayMs?: number },
+  ): Date {
+    return computeRefundReconciliationNextAttemptAt({
+      attemptsAfter,
+      now,
+      baseDelayMs:
+        options.retryBaseDelayMs ?? DEFAULT_REFUND_RECONCILIATION_RETRY_BASE_MS,
+      maxDelayMs: options.retryMaxDelayMs ?? DEFAULT_REFUND_RECONCILIATION_RETRY_MAX_MS,
+    });
+  }
+
+  private async recordRefundReconciliationAttempt(
+    refundId: string,
+    input: {
+      failureCode: string;
+      failureMessage: string;
+      nextReconciliationAt: Date;
+      now: Date;
+    },
+  ): Promise<void> {
+    await this.paymentRepo.recordRefundReconciliation({
+      refundId,
+      failureCode: input.failureCode,
+      failureMessage: input.failureMessage,
+      lastReconciledAt: input.now,
+      nextReconciliationAt: input.nextReconciliationAt,
+      incrementAttempts: true,
+    });
+  }
+
+  /**
+   * Persist an audit marker when an authoritative late success conflicts with
+   * refunds that have already consumed the paid amount. Never silently ignores
+   * the conflict: the caller logs it at error level and ops must reconcile.
+   */
+  async recordRefundReconciliationConflict(input: {
+    refundId: string;
+    failureCode: string;
+    failureMessage: string;
+  }): Promise<void> {
+    await this.paymentRepo.recordRefundReconciliation({
+      refundId: input.refundId,
+      failureCode: input.failureCode,
+      failureMessage: input.failureMessage,
+      lastReconciledAt: new Date(),
+      incrementAttempts: true,
+    });
   }
 
   async markRefundSuccessful(input: {
     refundId: string;
     gatewayRefundId?: string | null;
     gatewayRefundReference?: string | null;
+    /**
+     * Set only when an authoritative late success (webhook/reconcile) arrives
+     * after a refund was marked FAILED. Capacity checks still apply.
+     */
+    allowFromFailed?: boolean;
   }): Promise<RefundDto> {
     try {
       return await this.paymentRepo.withTransaction(
@@ -676,6 +1119,7 @@ export class PaymentService {
       refundId: string;
       gatewayRefundId?: string | null;
       gatewayRefundReference?: string | null;
+      allowFromFailed?: boolean;
     },
   ): Promise<RefundDto> {
     const refund = await this.paymentRepo.findRefundById(input.refundId, tx);
@@ -701,7 +1145,10 @@ export class PaymentService {
       });
     }
 
-    if (!canTransitionRefund(refund.status, "SUCCESS")) {
+    if (
+      !canTransitionRefund(refund.status, "SUCCESS") &&
+      !(input.allowFromFailed && refund.status === "FAILED")
+    ) {
       throw new AppError("Invalid refund status transition.", {
         statusCode: 409,
         code: ErrorCodes.REFUND_INVALID_TRANSITION,
@@ -761,14 +1208,20 @@ export class PaymentService {
     }
 
     const now = new Date();
+    const finalizableFromStatuses: RefundStatus[] = input.allowFromFailed
+      ? ["REQUESTED", "PENDING", "FAILED"]
+      : ["REQUESTED", "PENDING"];
     const updatedRefund = await this.paymentRepo.updateRefundStatus(
       {
         refundId: refundAfterLock.id,
-        fromStatuses: ["REQUESTED", "PENDING"],
+        fromStatuses: finalizableFromStatuses,
         toStatus: "SUCCESS",
         gatewayRefundId: input.gatewayRefundId ?? null,
         gatewayRefundReference: input.gatewayRefundReference ?? null,
         processedAt: now,
+        failureCode: null,
+        failureMessage: null,
+        nextReconciliationAt: null,
       },
       tx,
     );
@@ -929,6 +1382,7 @@ export class PaymentService {
           currency: input.refund.currency,
           description: "Customer refund processed",
           idempotencyKey: input.ledgerKey,
+          isOperatorFinanceTest: input.payment.isOperatorFinanceTest,
         },
         input.tx,
       );
@@ -949,12 +1403,19 @@ export class PaymentService {
     }
   }
 
-  async markRefundFailed(input: { refundId: string; reason?: string | null }) {
+  async markRefundFailed(input: {
+    refundId: string;
+    reason?: string | null;
+    failureCode?: string | null;
+  }) {
     const updated = await this.paymentRepo.updateRefundStatus({
       refundId: input.refundId,
       fromStatuses: ["REQUESTED", "PENDING"],
       toStatus: "FAILED",
       processedAt: new Date(),
+      failureCode: input.failureCode ?? "REFUND_FAILED",
+      failureMessage: input.reason ?? null,
+      nextReconciliationAt: null,
     });
     if (!updated) {
       throw new AppError("Invalid refund status transition.", {
@@ -1009,6 +1470,65 @@ export class PaymentService {
     }
 
     return updated;
+  }
+
+  private async assertCustomerPaymentAllowedForDelivery(input: {
+    deliveryId: string;
+    operatorAuthorization?: ControlledFirstLiveOperatorAuthorization;
+  }): Promise<void> {
+    const orchestration = await this.orchestrationRepo.findLatestCompletedByDeliveryId(
+      input.deliveryId,
+    );
+    const selectedOption = orchestration?.selectedOption;
+    if (!selectedOption || !isControlledFirstLiveOrchestrationOption(selectedOption)) {
+      return;
+    }
+
+    if (
+      !isControlledFirstLiveOperatorAuthorization(input.operatorAuthorization, {
+        deliveryId: input.deliveryId,
+        operation: "payment",
+      })
+    ) {
+      rejectCustomerControlledFirstLiveAccess("payment");
+    }
+
+    const record = await this.deliveryRepo.findById(input.deliveryId);
+    if (!record) {
+      throw new AppError("Delivery not found.", {
+        statusCode: 404,
+        code: ErrorCodes.DELIVERY_NOT_FOUND,
+      });
+    }
+
+    assertControlledFirstLiveOperatorStubPaymentAllowed({
+      delivery: toDeliveryDetailDto(record),
+      selectedOption,
+      operatorAuthorization: input.operatorAuthorization!,
+    });
+  }
+
+  /**
+   * Blocks non-STUB gateway success transitions for controlled first-live deliveries.
+   */
+  async assertExternalPaymentSuccessAllowed(payment: PaymentDto): Promise<void> {
+    if (payment.gateway === "STUB") {
+      return;
+    }
+
+    const orchestration = await this.orchestrationRepo.findLatestCompletedByDeliveryId(
+      payment.deliveryId,
+    );
+    const selectedOption = orchestration?.selectedOption;
+    if (selectedOption && isControlledFirstLiveOrchestrationOption(selectedOption)) {
+      throw new AppError(
+        "Payment for this delivery option is only available through the operator first-live path.",
+        {
+          statusCode: 403,
+          code: ErrorCodes.CONTROLLED_FIRST_LIVE_OPERATOR_ONLY,
+        },
+      );
+    }
   }
 
   private async resolveAuthoritativePricing(deliveryId: string): Promise<{
@@ -1226,13 +1746,36 @@ export class PaymentService {
     if (!input.idempotencyKey) {
       return;
     }
-    await this.paymentRepo.saveCreateIdempotency({
-      customerId: input.userId,
-      key: input.idempotencyKey,
-      requestHash: input.requestHash,
-      deliveryId: input.deliveryId,
-      responsePayload: response,
-    });
+    try {
+      await this.paymentRepo.saveCreateIdempotency({
+        customerId: input.userId,
+        key: input.idempotencyKey,
+        requestHash: input.requestHash,
+        deliveryId: input.deliveryId,
+        responsePayload: response,
+      });
+    } catch (error) {
+      if (!prismaUniqueTargetIncludes(error, "key")) {
+        throw error;
+      }
+      // A concurrent request with the same key won the insert. Replay only if
+      // it maps to the same request/delivery; otherwise surface a conflict.
+      const existing = await this.paymentRepo.findCreateIdempotency(
+        input.userId,
+        input.idempotencyKey,
+      );
+      if (
+        existing &&
+        existing.requestHash === input.requestHash &&
+        existing.deliveryId === input.deliveryId
+      ) {
+        return;
+      }
+      throw new AppError("Idempotency key reused with a different request.", {
+        statusCode: 409,
+        code: ErrorCodes.IDEMPOTENCY_CONFLICT,
+      });
+    }
   }
 }
 

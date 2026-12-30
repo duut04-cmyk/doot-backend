@@ -1,0 +1,2 @@
+-- Webhook ingress audit rows use ProviderWebhookEvent (extended in 20261114120000).
+-- No additional DDL required for Stage 1 observability.

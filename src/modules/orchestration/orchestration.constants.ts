@@ -29,6 +29,10 @@ export const EXCLUSION_REASONS = {
   SCHEDULE_NOT_SUPPORTED: "SCHEDULE_NOT_SUPPORTED",
   REQUIREMENTS_NOT_SUPPORTED: "REQUIREMENTS_NOT_SUPPORTED",
   CANCELLATION_POLICY_UNKNOWN: "CANCELLATION_POLICY_UNKNOWN",
+  /** Shiprocket hyperlocal quote lacks courier_id required for AWB assignment. */
+  SHIPROCKET_COURIER_ID_UNAVAILABLE: "SHIPROCKET_COURIER_ID_UNAVAILABLE",
+  /** Name+rate customer gate blocked (flag off, wrong AWB policy, or invalid absorption cap). */
+  SHIPROCKET_NAME_RATE_BOOKING_UNAVAILABLE: "SHIPROCKET_NAME_RATE_BOOKING_UNAVAILABLE",
 } as const;
 
 export type ExclusionReason =
@@ -46,14 +50,7 @@ export const ORCHESTRATION_BLOCKED_STATUSES: DeliveryStatus[] = [
   "CANCELLED",
 ];
 
-export const ORCHESTRATION_RETRYABLE_STATUSES: DeliveryStatus[] = [
-  "CREATED",
-  "FAILED",
-];
+export const ORCHESTRATION_RETRYABLE_STATUSES: DeliveryStatus[] = ["CREATED", "FAILED"];
 
 /** Service types that support scheduled delivery windows. */
-export const SCHEDULED_SERVICE_TYPES = new Set([
-  "SCHEDULED",
-  "EXPRESS",
-  "SAME_DAY",
-]);
+export const SCHEDULED_SERVICE_TYPES = new Set(["SCHEDULED", "EXPRESS", "SAME_DAY"]);

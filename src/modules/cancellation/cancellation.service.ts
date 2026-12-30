@@ -1,4 +1,4 @@
-import type { UserRole } from "@prisma/client";
+import { Prisma, type StatusEventSource, type UserRole } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../core/errors/app-error.js";
 import { ErrorCodes } from "../../core/errors/error-codes.js";
@@ -6,6 +6,7 @@ import {
   bookingRepository,
   type IBookingRepository,
 } from "../booking/booking.repository.js";
+import { appendProviderCostAudit } from "../booking/booking.provider-cost.js";
 import { loadAuthorizedDelivery } from "../delivery/delivery-access.js";
 import {
   deliveryRepository,
@@ -44,7 +45,10 @@ import {
 import { paymentService, type PaymentService } from "../payment/payment.service.js";
 import { refundPrepaidAfterCancellation } from "./cancellation-refund.js";
 import { SHIPROCKET_PROVIDER_CODE } from "../provider/adapters/shiprocket/shiprocket.constants.js";
-import { resolveShiprocketNumericOrderIdForCancel } from "../provider/adapters/shiprocket/shiprocket-cancel.util.js";
+import {
+  hasShiprocketPostAwbCancelReferences,
+  resolveShiprocketNumericOrderIdForCancel,
+} from "../provider/adapters/shiprocket/shiprocket-cancel.util.js";
 
 export class CancellationService {
   constructor(
@@ -97,9 +101,29 @@ export class CancellationService {
     const latestBooking = await this.bookingRepo.findLatestByDeliveryId(
       input.deliveryId,
     );
+
+    const shiprocketOrderId =
+      latestBooking?.providerCode === SHIPROCKET_PROVIDER_CODE
+        ? resolveShiprocketNumericOrderIdForCancel({
+            providerOrderId: latestBooking.providerOrderId,
+            quoteSnapshot: latestBooking.quoteSnapshot,
+          })
+        : null;
+    const hasPostAwbReference =
+      latestBooking?.providerCode === SHIPROCKET_PROVIDER_CODE
+        ? hasShiprocketPostAwbCancelReferences({
+            providerReference: latestBooking.providerReference,
+            quoteSnapshot: latestBooking.quoteSnapshot,
+          })
+        : false;
+
     const eligibility = canCancelWithBooking({
       deliveryStatus: delivery.status,
       bookingStatus: latestBooking?.status ?? null,
+      role: input.role,
+      providerCode: latestBooking?.providerCode ?? null,
+      hasResolvableShiprocketOrderId: shiprocketOrderId != null,
+      hasPostAwbReference,
     });
 
     if (!eligibility.allowed) {
@@ -112,6 +136,16 @@ export class CancellationService {
           },
         );
       }
+      throw new AppError("Delivery cannot be cancelled.", {
+        statusCode: 422,
+        code: ErrorCodes.CANCELLATION_NOT_ALLOWED,
+      });
+    }
+
+    if (
+      eligibility.path === "ADMIN_POST_AWB_COST_HOLD" &&
+      delivery.status !== "BOOKING"
+    ) {
       throw new AppError("Delivery cannot be cancelled.", {
         statusCode: 422,
         code: ErrorCodes.CANCELLATION_NOT_ALLOWED,
@@ -149,19 +183,51 @@ export class CancellationService {
       attemptNumber,
     );
 
-    const record = await this.cancellationRepo.create({
-      deliveryId: input.deliveryId,
-      providerBookingId: latestBooking?.id ?? null,
-      providerId: latestBooking?.providerId ?? null,
-      reasonCode: input.reasonCode,
-      reasonMessage: input.reasonMessage ?? null,
-      status: "PROCESSING",
-      correlationReference,
-      requestId: input.requestId,
-    });
+    let record;
+    try {
+      record = await this.cancellationRepo.create({
+        deliveryId: input.deliveryId,
+        providerBookingId: latestBooking?.id ?? null,
+        providerId: latestBooking?.providerId ?? null,
+        reasonCode: input.reasonCode,
+        reasonMessage: input.reasonMessage ?? null,
+        status: "PROCESSING",
+        correlationReference,
+        requestId: input.requestId,
+      });
+    } catch (error) {
+      const target =
+        error instanceof Prisma.PrismaClientKnownRequestError
+          ? error.meta?.target
+          : undefined;
+      const targetText = Array.isArray(target)
+        ? target.join(",")
+        : typeof target === "string"
+          ? target
+          : "";
+      const isActiveCancellationConflict =
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002" &&
+        (targetText.includes("deliveryId") ||
+          targetText.includes("one_processing") ||
+          targetText.includes("DeliveryCancellation_one_processing_per_delivery"));
+      if (isActiveCancellationConflict) {
+        throw new AppError("Cancellation is already in progress.", {
+          statusCode: 409,
+          code: ErrorCodes.CANCELLATION_IN_PROGRESS,
+          cause: error,
+        });
+      }
+      throw error;
+    }
 
     logger.info(
-      { deliveryId: input.deliveryId, cancellationId: record.id },
+      {
+        deliveryId: input.deliveryId,
+        cancellationId: record.id,
+        path: eligibility.path,
+        role: input.role,
+      },
       "cancellation.started",
     );
 
@@ -193,10 +259,7 @@ export class CancellationService {
 
       const providerBookingIdForCancel =
         latestBooking!.providerCode === SHIPROCKET_PROVIDER_CODE
-          ? resolveShiprocketNumericOrderIdForCancel({
-              providerOrderId: latestBooking!.providerOrderId,
-              quoteSnapshot: latestBooking!.quoteSnapshot,
-            })
+          ? shiprocketOrderId
           : latestBooking!.providerOrderId;
 
       if (!providerBookingIdForCancel) {
@@ -229,50 +292,216 @@ export class CancellationService {
     }
 
     const now = new Date();
-    const finalStatus =
-      resolved.outcome === "CANCELLED"
-        ? "CANCELLED"
-        : resolved.outcome === "UNKNOWN"
-          ? "UNKNOWN"
-          : "REJECTED";
 
-    const finalized = await this.cancellationRepo.finalize({
-      cancellationId: record.id,
-      status: finalStatus,
-      providerCancellationReference: resolved.providerCancellationReference,
-      cancelledAt: resolved.outcome === "CANCELLED" ? now : null,
-      failureCode: resolved.failureCode,
-      failureMessage: resolved.failureMessage,
-    });
+    if (resolved.outcome !== "CANCELLED") {
+      const finalStatus = resolved.outcome === "UNKNOWN" ? "UNKNOWN" : "REJECTED";
+      const finalized = await this.cancellationRepo.finalize({
+        cancellationId: record.id,
+        status: finalStatus,
+        providerCancellationReference: resolved.providerCancellationReference,
+        cancelledAt: null,
+        failureCode: resolved.failureCode,
+        failureMessage: resolved.failureMessage,
+      });
 
-    let refundSummary: CancellationResponsePayload["refund"] = null;
-    if (finalStatus === "CANCELLED") {
-      await this.lifecycle.transition({
+      const refreshed = await this.deliveryRepo.findById(input.deliveryId);
+      const response: CancellationResponsePayload = {
+        delivery: {
+          id: delivery.id,
+          reference: delivery.reference,
+          status: refreshed?.status ?? delivery.status,
+        },
+        cancellation: {
+          id: finalized.id,
+          status: finalized.status,
+          reasonCode: finalized.reasonCode,
+          cancelledAt: null,
+        },
+        refund: null,
+      };
+
+      if (input.idempotencyKey && finalStatus === "REJECTED") {
+        // Do not cache UNKNOWN as success; REJECTED may be cached for identical retries.
+        try {
+          await this.cancellationRepo.saveIdempotency({
+            customerId: input.userId,
+            key: input.idempotencyKey,
+            requestHash: input.requestHash,
+            deliveryId: input.deliveryId,
+            responsePayload: response,
+          });
+        } catch {
+          // best effort
+        }
+      }
+
+      if (finalStatus === "REJECTED") {
+        throw new AppError(finalized.failureMessage ?? "Cancellation was rejected.", {
+          statusCode: 422,
+          code: ErrorCodes.PROVIDER_CANCELLATION_REJECTED,
+        });
+      }
+
+      throw new AppError("Cancellation outcome is unknown.", {
+        statusCode: 503,
+        code: ErrorCodes.CANCELLATION_UNKNOWN,
+      });
+    }
+
+    // Provider (or local) confirmed cancel — transition delivery before marking
+    // DeliveryCancellation CANCELLED and before any customer refund.
+    const eventSource: StatusEventSource =
+      eligibility.path === "ADMIN_POST_AWB_COST_HOLD" || input.role === "ADMIN"
+        ? "ADMIN"
+        : "CUSTOMER";
+    const expectedFrom =
+      eligibility.path === "ADMIN_POST_AWB_COST_HOLD"
+        ? (["BOOKING"] as const)
+        : ([delivery.status] as const);
+
+    let transitioned;
+    try {
+      transitioned = await this.lifecycle.transition({
         deliveryId: input.deliveryId,
         currentStatus: delivery.status,
         toStatus: "CANCELLED",
-        expectedFromStatuses: [delivery.status],
-        source: "CUSTOMER",
-        reason: "Delivery cancelled",
-        metadata: { cancellationId: finalized.id },
+        expectedFromStatuses: [...expectedFrom],
+        source: eventSource,
+        reason:
+          eligibility.path === "ADMIN_POST_AWB_COST_HOLD"
+            ? "Admin cancelled Shiprocket shipment on cost hold/pending"
+            : "Delivery cancelled",
+        metadata: {
+          cancellationId: record.id,
+          cancellationPath: eligibility.path,
+        },
       });
-
-      refundSummary = await refundPrepaidAfterCancellation({
-        deliveryId: input.deliveryId,
-        cancellationId: finalized.id,
-        reasonCode: input.reasonCode,
-        reasonMessage: input.reasonMessage ?? null,
-        payments: this.payments,
-        paymentSvc: this.paymentSvc,
+    } catch (error) {
+      await this.cancellationRepo.finalize({
+        cancellationId: record.id,
+        status: "UNKNOWN",
+        providerCancellationReference: resolved.providerCancellationReference,
+        cancelledAt: null,
+        failureCode: ErrorCodes.CANCELLATION_UNKNOWN,
+        failureMessage:
+          "Provider cancellation was confirmed but local delivery transition failed. Reconciliation required; do not retry provider cancel blindly.",
       });
+      throw new AppError(
+        "Provider cancellation was confirmed but local delivery state could not be updated. Reconciliation required.",
+        {
+          statusCode: 503,
+          code: ErrorCodes.CANCELLATION_UNKNOWN,
+          cause: error instanceof Error ? error : undefined,
+        },
+      );
     }
+
+    if (!transitioned) {
+      await this.cancellationRepo.finalize({
+        cancellationId: record.id,
+        status: "UNKNOWN",
+        providerCancellationReference: resolved.providerCancellationReference,
+        cancelledAt: null,
+        failureCode: ErrorCodes.CANCELLATION_UNKNOWN,
+        failureMessage:
+          "Provider cancellation was confirmed but delivery was no longer in the expected state. Reconciliation required; do not retry provider cancel blindly.",
+      });
+      throw new AppError(
+        "Provider cancellation was confirmed but local delivery state could not be updated. Reconciliation required.",
+        {
+          statusCode: 503,
+          code: ErrorCodes.CANCELLATION_UNKNOWN,
+        },
+      );
+    }
+
+    const finalized = await this.cancellationRepo.finalize({
+      cancellationId: record.id,
+      status: "CANCELLED",
+      providerCancellationReference: resolved.providerCancellationReference,
+      cancelledAt: now,
+      failureCode: null,
+      failureMessage: null,
+    });
+
+    if (
+      eligibility.path === "ADMIN_POST_AWB_COST_HOLD" &&
+      latestBooking &&
+      (latestBooking.status === "PENDING_COST" || latestBooking.status === "HOLD")
+    ) {
+      try {
+        const audit = appendProviderCostAudit(latestBooking.providerCostAudit, {
+          at: now.toISOString(),
+          source: "OPERATOR_OVERRIDE",
+          decision: latestBooking.absorptionDecision ?? "PENDING_CHARGE",
+          quotedProviderCost: String(
+            latestBooking.quotedAmount ?? latestBooking.quoteSnapshot.amount,
+          ),
+          actualProviderCost:
+            latestBooking.bookedAmount != null
+              ? String(latestBooking.bookedAmount)
+              : null,
+          variance:
+            latestBooking.providerCostVariance != null
+              ? String(latestBooking.providerCostVariance)
+              : null,
+          absorptionAmount:
+            latestBooking.absorbedAmount != null
+              ? String(latestBooking.absorbedAmount)
+              : null,
+          holdReason: latestBooking.holdReason,
+          note: "Admin cancelled Shiprocket shipment while delivery remained BOOKING (cost pending/hold). Provider refs retained.",
+          operatorUserId: input.userId,
+        });
+        await this.bookingRepo.finalizeBooking({
+          bookingId: latestBooking.id,
+          status: latestBooking.status,
+          providerOrderId: latestBooking.providerOrderId,
+          providerReference: latestBooking.providerReference,
+          providerStatus: latestBooking.providerStatus,
+          bookedAmount: latestBooking.bookedAmount,
+          bookedCurrency: latestBooking.bookedCurrency,
+          quoteSnapshot: latestBooking.quoteSnapshot,
+          absorptionDecision: latestBooking.absorptionDecision,
+          providerCostVariance: latestBooking.providerCostVariance,
+          absorbedAmount: latestBooking.absorbedAmount,
+          providerCostSource: latestBooking.providerCostSource,
+          providerCostVerifiedAt: latestBooking.providerCostVerifiedAt,
+          statementDebitAmount: latestBooking.statementDebitAmount,
+          statementCreditAmount: latestBooking.statementCreditAmount,
+          holdReason: latestBooking.holdReason,
+          providerCostAudit: audit,
+          failureMessage:
+            latestBooking.failureMessage ??
+            "Admin cancelled provider shipment; delivery CANCELLED. Booking cost state retained for audit.",
+        });
+      } catch (error) {
+        logger.warn(
+          {
+            deliveryId: input.deliveryId,
+            bookingId: latestBooking.id,
+            err: error instanceof Error ? error.message : "unknown",
+          },
+          "cancellation_provider_cost_audit_append_failed",
+        );
+      }
+    }
+
+    const refundSummary = await refundPrepaidAfterCancellation({
+      deliveryId: input.deliveryId,
+      cancellationId: finalized.id,
+      reasonCode: input.reasonCode,
+      reasonMessage: input.reasonMessage ?? null,
+      payments: this.payments,
+      paymentSvc: this.paymentSvc,
+    });
 
     const refreshed = await this.deliveryRepo.findById(input.deliveryId);
     const response: CancellationResponsePayload = {
       delivery: {
         id: delivery.id,
         reference: delivery.reference,
-        status: refreshed?.status ?? delivery.status,
+        status: refreshed?.status ?? "CANCELLED",
       },
       cancellation: {
         id: finalized.id,
@@ -297,22 +526,12 @@ export class CancellationService {
       }
     }
 
-    if (finalStatus === "REJECTED") {
-      throw new AppError(finalized.failureMessage ?? "Cancellation was rejected.", {
-        statusCode: 422,
-        code: ErrorCodes.PROVIDER_CANCELLATION_REJECTED,
-      });
-    }
-
-    if (finalStatus === "UNKNOWN") {
-      throw new AppError("Cancellation outcome is unknown.", {
-        statusCode: 503,
-        code: ErrorCodes.CANCELLATION_UNKNOWN,
-      });
-    }
-
     logger.info(
-      { deliveryId: input.deliveryId, cancellationId: finalized.id },
+      {
+        deliveryId: input.deliveryId,
+        cancellationId: finalized.id,
+        path: eligibility.path,
+      },
       "cancellation.succeeded",
     );
 

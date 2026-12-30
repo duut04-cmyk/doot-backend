@@ -1,5 +1,6 @@
 import type { UserRole } from "@prisma/client";
 import type { CancellationPolicy } from "../provider/contracts/cancellation-policy.js";
+import { isControlledFirstLiveOrchestrationOption } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live.selection.js";
 import type {
   AdminOrchestrationListItemDto,
   AdminOrchestrationResultDto,
@@ -26,9 +27,14 @@ function mapCancellationPolicy(snapshot: unknown): CancellationPolicy | null {
 
 function mapSelectedOption(
   request: OrchestrationRequestDto,
+  role: UserRole,
 ): CustomerSelectedOptionDto | null {
   const option = request.selectedOption;
   if (!option) {
+    return null;
+  }
+
+  if (role !== "ADMIN" && isControlledFirstLiveOrchestrationOption(option)) {
     return null;
   }
 
@@ -36,6 +42,7 @@ function mapSelectedOption(
     amount?: number;
     currency?: string;
     customerPayableAmount?: number;
+    platformFeePercent?: number;
     platformFeeAmount?: number;
     gstAmount?: number;
   };
@@ -67,6 +74,7 @@ function mapSelectedOption(
       ...(quote.customerPayableAmount != null
         ? {
             customerPayableAmount: quote.customerPayableAmount,
+            platformFeePercent: quote.platformFeePercent,
             platformFeeAmount: quote.platformFeeAmount,
             gstAmount: quote.gstAmount,
           }
@@ -103,6 +111,7 @@ export function toCustomerOrchestrationResult(
   deliveryId: string,
   deliveryStatus: string,
   request: OrchestrationRequestDto,
+  role: UserRole = "CUSTOMER",
 ): CustomerOrchestrationResultDto {
   return {
     deliveryId,
@@ -111,7 +120,7 @@ export function toCustomerOrchestrationResult(
       id: request.id,
       attemptNumber: request.attemptNumber,
       completedAt: request.completedAt?.toISOString() ?? null,
-      selectedOption: mapSelectedOption(request),
+      selectedOption: mapSelectedOption(request, role),
     },
   };
 }
@@ -121,7 +130,12 @@ export function toAdminOrchestrationResult(
   deliveryStatus: string,
   request: OrchestrationRequestDto,
 ): AdminOrchestrationResultDto {
-  const customer = toCustomerOrchestrationResult(deliveryId, deliveryStatus, request);
+  const customer = toCustomerOrchestrationResult(
+    deliveryId,
+    deliveryStatus,
+    request,
+    "ADMIN",
+  );
   return {
     ...customer,
     orchestration: {
@@ -162,7 +176,7 @@ export function mapOrchestrationResponse(
   if (role === "ADMIN") {
     return toAdminOrchestrationResult(deliveryId, deliveryStatus, request);
   }
-  return toCustomerOrchestrationResult(deliveryId, deliveryStatus, request);
+  return toCustomerOrchestrationResult(deliveryId, deliveryStatus, request, role);
 }
 
 export function countEligibleEvaluations(

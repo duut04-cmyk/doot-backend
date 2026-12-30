@@ -133,6 +133,7 @@ model User {
   providerAccountingAdjustmentsCreated ProviderAccountingAdjustment[] @relation("ProviderAccountingAdjustmentCreatedBy")
   providerAccountingAdjustmentsApproved ProviderAccountingAdjustment[] @relation("ProviderAccountingAdjustmentApprovedBy")
   providerInvoiceHeaderVariances ProviderInvoiceHeaderVariance[] @relation("ProviderInvoiceHeaderVarianceBy")
+  launchCampaigns                LaunchCampaign[]              @relation("LaunchCampaignCreatedBy")
 }
 
 model OAuthAccount {
@@ -530,6 +531,8 @@ enum PlatformRuntimeSettingKey {
   BOOKING_QUOTE_MAX_AGE_SECONDS
   BOOKING_PRICE_TOLERANCE_PERCENT
   PLATFORM_SERVICE_FEE_PERCENT
+  WAITLIST_REGISTRATION_ENABLED
+  WAITLIST_CONFIRMATION_EMAIL_ENABLED
 }
 
 model Provider {
@@ -728,6 +731,45 @@ enum ProviderWebhookProcessingStatus {
   FAILED
 }
 
+enum ProviderApiCallOutcome {
+  success
+  http_error
+  timeout
+  network_error
+  parse_error
+}
+
+model ProviderApiCall {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  providerCode        String
+  operation           String
+  httpMethod          String
+  endpointPath        String
+  requestPayload      Json?
+  responsePayload     Json?
+  httpStatus          Int?
+  outcome             ProviderApiCallOutcome
+  success             Boolean
+  errorCategory       String?
+  safeErrorMessage    String?
+  durationMs          Int
+  correlationId       String
+  deliveryId          String?                @db.Uuid
+  providerOrderId     String?
+  providerShipmentId  String?
+  providerAwb         String?
+  auditPersisted      Boolean                @default(true)
+  auditPersistError   String?
+  createdAt           DateTime               @default(now())
+
+  @@index([providerCode])
+  @@index([correlationId])
+  @@index([deliveryId])
+  @@index([providerOrderId])
+  @@index([createdAt])
+  @@index([operation])
+}
+
 model ProviderWebhookEvent {
   id                 String                          @id @default(uuid()) @db.Uuid
   providerCode       String
@@ -735,10 +777,13 @@ model ProviderWebhookEvent {
   providerEventKey   String                          @unique
   providerOrderId    String?
   providerDeliveryId String?
+  deliveryId         String?                         @db.Uuid
+  correlationId      String?
   eventDatetime      DateTime
   receivedAt         DateTime                        @default(now())
   signatureVerified  Boolean
   processingStatus   ProviderWebhookProcessingStatus @default(RECEIVED)
+  processingAttempts Int                             @default(0)
   processedAt        DateTime?
   processingError    String?
   payloadHash        String
@@ -750,9 +795,30 @@ model ProviderWebhookEvent {
   @@index([providerCode])
   @@index([providerOrderId])
   @@index([providerDeliveryId])
+  @@index([deliveryId])
   @@index([eventType])
   @@index([receivedAt])
   @@index([processingStatus])
+}
+
+enum TrackingPublicationStatus {
+  PUBLISHED
+  SKIPPED_NOT_CONFIGURED
+  FAILED
+}
+
+model TrackingPublicationEvent {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  deliveryId             String                    @db.Uuid
+  trackingPointId        String?                   @db.Uuid
+  providerWebhookEventId String?                   @db.Uuid
+  channel                String
+  status                 TrackingPublicationStatus
+  errorMessage           String?
+  createdAt              DateTime                  @default(now())
+
+  @@index([deliveryId])
+  @@index([createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +907,7 @@ model OrchestrationOption {
   score                  Decimal  @db.Decimal(8, 4)
   scoreBreakdown         Json
   selectionReason        String
+  controlledFirstLiveSelection Boolean @default(false)
   quoteSnapshot               Json
   availabilitySnapshot        Json?
   etaSnapshot                 Json?
@@ -863,6 +930,17 @@ enum ProviderBookingStatus {
   BOOKED
   FAILED
   UNKNOWN
+  /// AWB may exist; provider freight missing — awaiting order-show/statement.
+  PENDING_COST
+  /// Above-cap provider cost variance — operator review required.
+  HOLD
+}
+
+enum ProviderCostAbsorptionDecision {
+  PENDING_CHARGE
+  ABSORBED
+  HOLD
+  RECONCILED
 }
 
 model ProviderBooking {
@@ -892,6 +970,17 @@ model ProviderBooking {
   requestId              String?
   bookedAt               DateTime?
   failedAt               DateTime?
+  /// Provider-cost reconciliation (Shiprocket freight / statement). Customer payable is unchanged.
+  absorptionDecision     ProviderCostAbsorptionDecision?
+  providerCostVariance   Decimal?              @db.Decimal(12, 2)
+  absorbedAmount         Decimal?              @db.Decimal(12, 2)
+  providerCostSource     String?
+  providerCostVerifiedAt DateTime?
+  statementDebitAmount   Decimal?              @db.Decimal(12, 2)
+  statementCreditAmount  Decimal?              @db.Decimal(12, 2)
+  holdReason             String?
+  /// Append-only style audit trail of cost reconciliations / operator overrides.
+  providerCostAudit      Json?
   createdAt              DateTime              @default(now())
   updatedAt              DateTime              @updatedAt
 
@@ -902,6 +991,7 @@ model ProviderBooking {
   @@index([deliveryId])
   @@index([providerId])
   @@index([status])
+  @@index([absorptionDecision])
   @@index([providerOrderId])
   @@index([createdAt])
 }
@@ -1130,6 +1220,8 @@ enum LedgerEntryType {
   PROVIDER_PAYABLE
   PLATFORM_REVENUE
   MANUAL_ADJUSTMENT
+  /// Doot-absorbed provider-cost variance (reduces margin; not a customer refund).
+  PROVIDER_COST_ABSORPTION
 }
 
 enum LedgerDirection {
@@ -1157,6 +1249,8 @@ model Payment {
   failedAt        DateTime?
   expiredAt       DateTime?
   refundedAmount  Decimal            @default(0) @db.Decimal(12, 2)
+  /// Controlled first-live operator finance test (excluded from default admin aggregates).
+  isOperatorFinanceTest Boolean      @default(false)
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 
@@ -1169,6 +1263,7 @@ model Payment {
   @@index([customerId])
   @@index([status])
   @@index([createdAt])
+  @@index([isOperatorFinanceTest])
 }
 
 model PaymentAttempt {
@@ -1217,6 +1312,7 @@ model Refund {
   lastReconciledAt       DateTime?
   /// Next eligible reconciliation attempt (backoff); null means due now.
   nextReconciliationAt   DateTime?
+  isOperatorFinanceTest  Boolean       @default(false)
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
 
@@ -1228,6 +1324,7 @@ model Refund {
   @@index([status])
   @@index([status, updatedAt])
   @@index([status, nextReconciliationAt])
+  @@index([isOperatorFinanceTest])
 }
 
 model LedgerEntry {
@@ -1242,6 +1339,7 @@ model LedgerEntry {
   description    String?
   idempotencyKey String            @unique
   metadata       Json?
+  isOperatorFinanceTest Boolean    @default(false)
   createdAt      DateTime          @default(now())
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
@@ -1251,6 +1349,7 @@ model LedgerEntry {
   @@index([paymentId])
   @@index([refundId])
   @@index([type])
+  @@index([isOperatorFinanceTest])
 }
 
 model PaymentCreateIdempotencyKey {
@@ -1813,4 +1912,189 @@ model ProviderAccountingAdjustment {
   @@index([payableId])
   @@index([providerId, status])
   @@index([providerInvoiceId])
+}
+
+// ---------------------------------------------------------------------------
+// Waitlist and launch campaign
+// ---------------------------------------------------------------------------
+
+enum WaitlistRegistrationStatus {
+  REGISTERED
+  UNSUBSCRIBED
+}
+
+enum WaitlistEligibilityStatus {
+  ELIGIBLE
+  INELIGIBLE
+}
+
+enum WaitlistEmailDeliveryStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
+enum WaitlistConfirmationDeliveryStatus {
+  UNKNOWN
+  ACCEPTED
+  DELIVERED
+  DELIVERY_DELAYED
+  BOUNCED
+  COMPLAINED
+  SUPPRESSED
+  FAILED
+}
+
+enum WaitlistConfirmationReconciliationAction {
+  CONFIRM_PROVIDER_ACCEPTED
+  CONFIRM_NOT_ACCEPTED
+  KEEP_BLOCKED
+}
+
+enum LaunchCampaignStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  COMPLETED_WITH_FAILURES
+  FAILED
+}
+
+model WaitlistRegistration {
+  id                             String                      @id @default(uuid()) @db.Uuid
+  email                          String                      @unique
+  name                           String
+  source                         String                      @default("WAITLIST_PAGE")
+  status                         WaitlistRegistrationStatus  @default(REGISTERED)
+  eligibilityStatus              WaitlistEligibilityStatus
+  registeredAt                   DateTime                    @default(now())
+  promotionStartsAt              DateTime
+  promotionEndsAt                DateTime
+  confirmationEmailStatus        WaitlistEmailDeliveryStatus @default(PENDING)
+  confirmationEmailAttempts      Int                         @default(0)
+  confirmationEmailLastAttemptAt DateTime?
+  confirmationEmailSentAt        DateTime?
+  confirmationEmailNextAttemptAt DateTime?
+  confirmationEmailErrorCode     String?
+  confirmationEmailErrorMessage  String?
+  confirmationEmailProviderMessageId String?
+  confirmationEmailClaimToken    String?
+  confirmationEmailFirstSubmittedAt DateTime?
+  confirmationEmailPayloadFingerprint String?
+  confirmationEmailAutoRolloutEligible Boolean @default(false)
+  confirmationEmailDeliveryStatus WaitlistConfirmationDeliveryStatus @default(UNKNOWN)
+  confirmationEmailLastDeliveryEventAt DateTime?
+  confirmationEmailDeliveredAt   DateTime?
+  createdAt                      DateTime                    @default(now())
+  updatedAt                      DateTime                    @updatedAt
+
+  campaignRecipients LaunchCampaignRecipient[]
+  confirmationReconciliationEvents WaitlistConfirmationReconciliationEvent[]
+  confirmationDeliveryEvents    WaitlistConfirmationDeliveryEvent[]
+  rolloutClaims                 WaitlistConfirmationRolloutClaim[]
+
+  @@index([eligibilityStatus])
+  @@index([status])
+  @@index([registeredAt])
+  @@index([confirmationEmailStatus, confirmationEmailNextAttemptAt])
+  @@index([confirmationEmailProviderMessageId])
+  @@index([confirmationEmailFirstSubmittedAt])
+  @@index([confirmationEmailAutoRolloutEligible, confirmationEmailStatus, confirmationEmailNextAttemptAt], map: "WaitlistRegistration_auto_rollout_claim_idx")
+}
+
+model WaitlistConfirmationReconciliationEvent {
+  id                  String                                 @id @default(uuid()) @db.Uuid
+  registrationId      String                                 @db.Uuid
+  action              WaitlistConfirmationReconciliationAction
+  actorUserId         String                                 @db.Uuid
+  reason              String
+  previousStatus      WaitlistEmailDeliveryStatus
+  previousErrorCode   String?
+  providerMessageId   String?
+  resultingStatus     WaitlistEmailDeliveryStatus
+  resultingErrorCode  String?
+  createdAt           DateTime                               @default(now())
+
+  registration WaitlistRegistration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  @@index([registrationId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+model WaitlistConfirmationDeliveryEvent {
+  id                       String                             @id @default(uuid()) @db.Uuid
+  svixId                   String                             @unique
+  eventType                String
+  providerEmailId          String?
+  registrationId           String?                            @db.Uuid
+  occurredAt               DateTime
+  receivedAt               DateTime                           @default(now())
+  applied                  Boolean                            @default(false)
+  resultingDeliveryStatus  WaitlistConfirmationDeliveryStatus?
+
+  registration WaitlistRegistration? @relation(fields: [registrationId], references: [id], onDelete: SetNull)
+
+  @@index([providerEmailId])
+  @@index([registrationId, occurredAt])
+  @@index([eventType])
+}
+
+model WaitlistConfirmationRolloutClaim {
+  id             String   @id @default(uuid()) @db.Uuid
+  rolloutKey     String
+  registrationId String   @unique @db.Uuid
+  claimedAt      DateTime @default(now())
+
+  registration WaitlistRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+
+  @@unique([rolloutKey, registrationId])
+  @@index([rolloutKey, claimedAt])
+}
+
+model LaunchCampaign {
+  id              String               @id @default(uuid()) @db.Uuid
+  campaignKey     String               @unique
+  name            String
+  subject         String
+  body            String
+  announcement    String               @default("LAUNCH_AND_NEW_YEAR")
+  status          LaunchCampaignStatus @default(QUEUED)
+  createdByUserId String               @db.Uuid
+  createdAt       DateTime             @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+  updatedAt       DateTime             @updatedAt
+
+  createdBy  User                      @relation("LaunchCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  recipients LaunchCampaignRecipient[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model LaunchCampaignRecipient {
+  id                     String                      @id @default(uuid()) @db.Uuid
+  campaignId             String                      @db.Uuid
+  waitlistRegistrationId String                      @db.Uuid
+  email                  String
+  status                 WaitlistEmailDeliveryStatus @default(PENDING)
+  attempts               Int                         @default(0)
+  nextAttemptAt          DateTime?
+  lastAttemptAt          DateTime?
+  sentAt                 DateTime?
+  claimToken             String?
+  lockedUntil            DateTime?
+  providerMessageId      String?
+  failureCode            String?
+  failureMessage         String?
+  createdAt              DateTime                    @default(now())
+  updatedAt              DateTime                    @updatedAt
+
+  campaign     LaunchCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  registration WaitlistRegistration @relation(fields: [waitlistRegistrationId], references: [id], onDelete: Restrict)
+
+  @@unique([campaignId, waitlistRegistrationId])
+  @@index([status, nextAttemptAt])
+  @@index([campaignId, status])
+  @@index([lockedUntil])
 }

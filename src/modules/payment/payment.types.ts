@@ -30,6 +30,7 @@ export type PaymentDto = {
   failedAt: Date | null;
   expiredAt: Date | null;
   refundedAmount: number;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -67,6 +68,13 @@ export type RefundDto = {
   idempotencyKey: string;
   requestedAt: Date;
   processedAt: Date | null;
+  /** Last gateway/outcome error, retained for reconciliation and debugging. */
+  failureCode: string | null;
+  failureMessage: string | null;
+  reconciliationAttempts: number;
+  lastReconciledAt: Date | null;
+  nextReconciliationAt: Date | null;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -83,6 +91,7 @@ export type LedgerEntryDto = {
   description: string | null;
   idempotencyKey: string;
   metadata: Record<string, unknown> | null;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
 };
 

@@ -1,25 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { webhookApiKey } = vi.hoisted(() => ({
+const webhookTestState = vi.hoisted(() => ({
   webhookApiKey: "shiprocket-webhook-test-key",
+  enabled: true,
 }));
 
 vi.mock("../src/config/env.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/config/env.js")>();
   return {
     ...actual,
-    env: {
-      ...actual.env,
-      SHIPROCKET_WEBHOOK_ENABLED: true,
-      SHIPROCKET_WEBHOOK_TOKEN: webhookApiKey,
-      SHIPROCKET_WEBHOOK_API_KEY: undefined,
+    get env() {
+      return {
+        ...actual.env,
+        SHIPROCKET_WEBHOOK_ENABLED: webhookTestState.enabled,
+        SHIPROCKET_WEBHOOK_TOKEN: webhookTestState.webhookApiKey,
+        SHIPROCKET_WEBHOOK_API_KEY: undefined,
+      };
     },
-    requireShiprocketWebhookApiKey: () => webhookApiKey,
+    requireShiprocketWebhookApiKey: () => webhookTestState.webhookApiKey,
   };
 });
 
+const webhookApiKey = webhookTestState.webhookApiKey;
+
 import { ErrorCodes } from "../src/core/errors/error-codes.js";
-import { AppError } from "../src/core/errors/app-error.js";
 import { DeliveryLifecycleService } from "../src/modules/delivery/delivery-lifecycle.service.js";
 import { normalizeShiprocketTrackingWebhook } from "../src/modules/provider/adapters/shiprocket/shiprocket-webhook.normalize.js";
 import { ShiprocketProviderWebhookService } from "../src/modules/provider/webhook/shiprocket-provider-webhook.service.js";
@@ -33,6 +37,7 @@ import { InMemoryProviderWebhookEventRepository } from "./helpers/in-memory-prov
 import { PROVIDER_WEBHOOK_PROCESSING_LEASE_STALE_MS } from "../src/modules/provider/provider.webhook.repository.js";
 import { InMemoryTrackingRepository } from "./helpers/in-memory-tracking-repository.js";
 import { TestShiprocketDeliveryLinkResolver } from "./helpers/test-shiprocket-delivery-link-resolver.js";
+import { InMemoryCancellationRepository } from "./helpers/in-memory-cancellation-repository.js";
 
 describe("ShiprocketProviderWebhookService", () => {
   let deliveryRepo: InMemoryDeliveryRepository;
@@ -43,15 +48,24 @@ describe("ShiprocketProviderWebhookService", () => {
   const customerId = "11111111-1111-4111-8111-111111111111";
 
   beforeEach(() => {
+    webhookTestState.enabled = true;
     deliveryRepo = new InMemoryDeliveryRepository();
     bookingRepo = new InMemoryBookingRepository();
     trackingRepo = new InMemoryTrackingRepository();
     webhookRepo = new InMemoryProviderWebhookEventRepository();
     const lifecycle = new DeliveryLifecycleService(deliveryRepo);
-    const tracking = new TrackingService(deliveryRepo, trackingRepo, lifecycle);
+    const cancellationRepo = new InMemoryCancellationRepository();
+    const tracking = new TrackingService(
+      deliveryRepo,
+      trackingRepo,
+      lifecycle,
+      undefined,
+      bookingRepo,
+      cancellationRepo,
+    );
     service = new ShiprocketProviderWebhookService(
       webhookRepo,
-      new TestShiprocketDeliveryLinkResolver(bookingRepo),
+      new TestShiprocketDeliveryLinkResolver(bookingRepo, deliveryRepo),
       deliveryRepo,
       tracking,
     );
@@ -158,26 +172,24 @@ describe("ShiprocketProviderWebhookService", () => {
   }
 
   it("rejects when webhook is disabled", async () => {
-    const disabled = new ShiprocketProviderWebhookService();
-    vi.spyOn(disabled, "assertEnabledAndAuthenticated").mockImplementation(() => {
-      throw new AppError("Shiprocket webhooks are disabled.", {
-        statusCode: 404,
-        code: ErrorCodes.NOT_FOUND,
-      });
-    });
+    webhookTestState.enabled = false;
     await expect(
-      disabled.handle({
-        requestId: "req",
+      service.handle({
+        requestId: "req-disabled",
         rawBody: buildPayload(),
         apiKey: webhookApiKey,
       }),
     ).rejects.toMatchObject({ code: ErrorCodes.NOT_FOUND });
+    const ingress = [...webhookRepo.events.values()].find(
+      (row) => row.eventType === "INGRESS_DISABLED",
+    );
+    expect(ingress).toBeDefined();
   });
 
   it("rejects missing and incorrect API keys", async () => {
     await expect(
       service.handle({
-        requestId: "req",
+        requestId: "req-missing-key",
         rawBody: buildPayload(),
         apiKey: undefined,
       }),
@@ -185,11 +197,17 @@ describe("ShiprocketProviderWebhookService", () => {
 
     await expect(
       service.handle({
-        requestId: "req",
+        requestId: "req-wrong-key",
         rawBody: buildPayload(),
         apiKey: "wrong",
       }),
     ).rejects.toMatchObject({ code: ErrorCodes.INVALID_PROVIDER_WEBHOOK_SIGNATURE });
+
+    const ingressRows = [...webhookRepo.events.values()].filter((row) =>
+      row.eventType.startsWith("INGRESS_"),
+    );
+    expect(ingressRows.length).toBeGreaterThanOrEqual(2);
+    expect(ingressRows.every((row) => row.signatureVerified === false)).toBe(true);
   });
 
   it("processes valid multi-scan payloads and deduplicates webhook retries", async () => {
@@ -253,7 +271,11 @@ describe("ShiprocketProviderWebhookService", () => {
   });
 
   it("ignores ambiguous delivery matches", async () => {
-    const first = await seedShiprocketBooked({ providerOrderId: "16161616" });
+    await seedShiprocketBooked({
+      providerOrderId: "16161616",
+      awb: "SR123456789IN",
+    });
+
     const orchestrationRepo = new InMemoryOrchestrationRepository();
     const providerRepo = new InMemoryProviderRepository();
     const seeded2 = await seedOptionReadyDelivery({
@@ -286,18 +308,25 @@ describe("ShiprocketProviderWebhookService", () => {
         amount: 150,
         currency: "INR",
         quotedAt: new Date().toISOString(),
-        providerMetadata: { shiprocketAwbCode: "SR999999999IN" },
+        providerMetadata: { shiprocketAwbCode: "SR123456789IN" },
       },
       requestId: "req",
     });
     await bookingRepo.finalizeBooking({
       bookingId: booking2.id,
       status: "BOOKED",
-      providerOrderId: "16161616",
+      providerOrderId: "27272727",
       providerReference: "222",
       bookedAmount: 150,
       bookedCurrency: "INR",
       bookedAt: new Date(),
+    });
+    await deliveryRepo.transitionStatus({
+      deliveryId: seeded2.deliveryId,
+      expectedFromStatuses: ["BOOKING"],
+      toStatus: "BOOKED",
+      source: "BOOKING",
+      reason: "test",
     });
 
     const result = await service.handle({
@@ -311,19 +340,21 @@ describe("ShiprocketProviderWebhookService", () => {
 
     expect(result.processingStatus).toBe("IGNORED");
     expect(result.reason).toBe("delivery_ambiguous");
-    expect(first.deliveryId).not.toBe(seeded2.deliveryId);
     expect(trackingRepo.points).toHaveLength(0);
   });
 
-  it("rejects malformed payloads before persistence", async () => {
+  it("rejects malformed payloads after ingress persistence", async () => {
     await expect(
       service.handle({
-        requestId: "req",
+        requestId: "req-malformed",
         rawBody: "{not-json",
         apiKey: webhookApiKey,
       }),
     ).rejects.toMatchObject({ code: ErrorCodes.VALIDATION_ERROR });
-    expect(webhookRepo.events.size).toBe(0);
+    expect(webhookRepo.events.size).toBe(1);
+    expect([...webhookRepo.events.values()][0]?.eventType).toBe(
+      "INGRESS_MALFORMED_JSON",
+    );
   });
 
   it("records delivery-attempt scans without marking DELIVERED or bypassing OTP", async () => {
@@ -509,10 +540,14 @@ describe("ShiprocketProviderWebhookService", () => {
     }
     const failingScanId = normalized.scans[1]!.providerEventId;
 
+    const cancellationRepo = new InMemoryCancellationRepository();
     const tracking = new TrackingService(
       deliveryRepo,
       trackingRepo,
       new DeliveryLifecycleService(deliveryRepo),
+      undefined,
+      bookingRepo,
+      cancellationRepo,
     );
     const originalIngest = tracking.ingestFromWebhook.bind(tracking);
     tracking.ingestFromWebhook = async (input) => {
@@ -524,7 +559,7 @@ describe("ShiprocketProviderWebhookService", () => {
 
     const flakyService = new ShiprocketProviderWebhookService(
       webhookRepo,
-      new TestShiprocketDeliveryLinkResolver(bookingRepo),
+      new TestShiprocketDeliveryLinkResolver(bookingRepo, deliveryRepo),
       deliveryRepo,
       tracking,
     );
@@ -563,7 +598,7 @@ describe("ShiprocketProviderWebhookService", () => {
     } as unknown as TrackingService;
     const failingService = new ShiprocketProviderWebhookService(
       webhookRepo,
-      new TestShiprocketDeliveryLinkResolver(bookingRepo),
+      new TestShiprocketDeliveryLinkResolver(bookingRepo, deliveryRepo),
       deliveryRepo,
       failingTracking,
     );

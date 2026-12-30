@@ -1,6 +1,13 @@
+import type { Prisma } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { getPrismaClient } from "../../config/database.js";
 import { SHIPROCKET_PROVIDER_CODE } from "./adapters/shiprocket/shiprocket.constants.js";
+import {
+  evaluateShiprocketTrackingEligibility,
+  shiprocketWebhookMatchesBookingIdentity,
+} from "./adapters/shiprocket/shiprocket-tracking-eligibility.js";
+import type { QuoteSnapshot } from "../booking/booking.types.js";
+import { isValidShiprocketOrderId } from "./adapters/shiprocket/shiprocket-order-show.parse.js";
 import type { ProviderDeliveryLinkResolver } from "./provider.delivery-link.js";
 import type {
   ShiprocketTrackingWebhookDeliveryLink,
@@ -12,6 +19,61 @@ type BookingMatch = {
   bookingId: string;
   providerId: string;
 };
+
+const SHIPROCKET_WEBHOOK_BOOKING_STATUSES = ["BOOKED", "PENDING_COST", "HOLD"] as const;
+
+type ShiprocketWebhookBookingRow = {
+  id: string;
+  deliveryId: string;
+  providerId: string;
+  status: (typeof SHIPROCKET_WEBHOOK_BOOKING_STATUSES)[number];
+  providerOrderId: string | null;
+  providerReference: string | null;
+  quoteSnapshot: Prisma.JsonValue;
+  delivery: { status: import("@prisma/client").DeliveryStatus };
+};
+
+function mapQuoteSnapshot(value: Prisma.JsonValue): QuoteSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { amount: 0, currency: "INR" };
+  }
+  const row = value as Record<string, unknown>;
+  return {
+    amount: typeof row.amount === "number" ? row.amount : 0,
+    currency: typeof row.currency === "string" ? row.currency : "INR",
+    providerMetadata:
+      row.providerMetadata && typeof row.providerMetadata === "object"
+        ? (row.providerMetadata as Record<string, unknown>)
+        : null,
+  };
+}
+
+function rowEligibleForWebhookLink(
+  row: ShiprocketWebhookBookingRow,
+  input: ShiprocketTrackingWebhookLinkInput,
+): boolean {
+  const quoteSnapshot = mapQuoteSnapshot(row.quoteSnapshot);
+  const eligibility = evaluateShiprocketTrackingEligibility({
+    providerCode: SHIPROCKET_PROVIDER_CODE,
+    bookingStatus: row.status,
+    deliveryStatus: row.delivery.status,
+    providerOrderId: row.providerOrderId,
+    providerReference: row.providerReference,
+    quoteSnapshot,
+  });
+  if (!eligibility.eligible) {
+    return false;
+  }
+  return shiprocketWebhookMatchesBookingIdentity({
+    webhook: {
+      awb: input.awb,
+      srOrderId: input.srOrderId,
+      orderId: input.orderId,
+    },
+    quoteSnapshot,
+    providerOrderId: row.providerOrderId,
+  });
+}
 
 export class PrismaProviderDeliveryLinkResolver implements ProviderDeliveryLinkResolver {
   async findDeliveryIdByProviderRefs(input: {
@@ -71,62 +133,76 @@ export class PrismaProviderDeliveryLinkResolver implements ProviderDeliveryLinkR
     const matches: BookingMatch[] = [];
     const seenBookingIds = new Set<string>();
 
-    const pushMatch = (row: BookingMatch) => {
-      if (seenBookingIds.has(row.bookingId)) {
+    const pushMatch = (row: ShiprocketWebhookBookingRow) => {
+      if (seenBookingIds.has(row.id)) {
         return;
       }
-      seenBookingIds.add(row.bookingId);
-      matches.push(row);
+      if (!rowEligibleForWebhookLink(row, input)) {
+        return;
+      }
+      seenBookingIds.add(row.id);
+      matches.push({
+        bookingId: row.id,
+        deliveryId: row.deliveryId,
+        providerId: row.providerId,
+      });
     };
+
+    const bookingSelect = {
+      id: true,
+      deliveryId: true,
+      providerId: true,
+      status: true,
+      providerOrderId: true,
+      providerReference: true,
+      quoteSnapshot: true,
+      delivery: { select: { status: true } },
+    } satisfies Prisma.ProviderBookingSelect;
 
     if (input.awb) {
       const byAwb = await db.providerBooking.findMany({
         where: {
           providerCode,
-          status: "BOOKED",
+          status: { in: [...SHIPROCKET_WEBHOOK_BOOKING_STATUSES] },
           quoteSnapshot: {
             path: ["providerMetadata", "shiprocketAwbCode"],
             equals: input.awb,
           },
         },
-        select: { id: true, deliveryId: true, providerId: true },
+        select: bookingSelect,
         orderBy: { createdAt: "desc" },
         take: 5,
       });
       for (const row of byAwb) {
-        pushMatch({
-          bookingId: row.id,
-          deliveryId: row.deliveryId,
-          providerId: row.providerId,
-        });
+        pushMatch(row as ShiprocketWebhookBookingRow);
       }
     }
 
     const orderIds = new Set<string>();
-    if (input.srOrderId) {
-      orderIds.add(input.srOrderId);
+    if (input.srOrderId && isValidShiprocketOrderId(input.srOrderId)) {
+      orderIds.add(input.srOrderId.trim());
     }
-    if (input.orderId && input.orderId !== input.srOrderId) {
-      orderIds.add(input.orderId);
+    if (
+      input.orderId &&
+      input.orderId !== input.srOrderId &&
+      isValidShiprocketOrderId(input.orderId)
+    ) {
+      orderIds.add(input.orderId.trim());
     }
 
     for (const providerOrderId of orderIds) {
       const byOrder = await db.providerBooking.findMany({
         where: {
           providerCode,
-          status: "BOOKED",
+          status: { in: [...SHIPROCKET_WEBHOOK_BOOKING_STATUSES] },
           providerOrderId,
         },
-        select: { id: true, deliveryId: true, providerId: true },
+        select: bookingSelect,
         orderBy: { createdAt: "desc" },
         take: 5,
       });
       for (const row of byOrder) {
-        pushMatch({
-          bookingId: row.id,
-          deliveryId: row.deliveryId,
-          providerId: row.providerId,
-        });
+        pushMatch(row as ShiprocketWebhookBookingRow);
       }
     }
 

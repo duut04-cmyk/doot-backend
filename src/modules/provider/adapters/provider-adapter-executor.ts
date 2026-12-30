@@ -10,6 +10,10 @@ import type {
   AdapterOperationOutput,
 } from "./provider-adapter.types.js";
 import {
+  extractDeliveryIdFromAdapterPayload,
+  runWithProviderHttpAudit,
+} from "../provider-http-audit-context.js";
+import {
   ProviderAdapterResolver,
   providerAdapterResolver,
 } from "./provider-adapter-resolver.js";
@@ -45,11 +49,13 @@ export class ProviderAdapterExecutor {
         testHints: input.testHints,
       };
 
-      const result = await resolved.adapter.execute(
-        input.operation,
-        input.payload,
-        ctx,
-      );
+      const deliveryId = extractDeliveryIdFromAdapterPayload(input.payload);
+      const executeAdapter = () =>
+        resolved.adapter.execute(input.operation, input.payload, ctx);
+
+      const result = deliveryId
+        ? await runWithProviderHttpAudit({ deliveryId }, executeAdapter)
+        : await executeAdapter();
 
       validateAdapterOperationOutput(input.operation, result);
 

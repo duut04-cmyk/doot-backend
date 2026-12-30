@@ -8,6 +8,7 @@ import { MockProviderAdapter } from "./mock/mock-provider.adapter.js";
 import { MOCK_PROVIDER_CODE } from "./mock/mock-provider.constants.js";
 import { ShiprocketProviderAdapter } from "./shiprocket/shiprocket-provider.adapter.js";
 import { SHIPROCKET_PROVIDER_CODE } from "./shiprocket/shiprocket.constants.js";
+import { logShiprocketOperationalTrackingReadiness } from "./shiprocket/shiprocket-operational-readiness.js";
 
 const initializedRegistries = new WeakSet<ProviderAdapterRegistry>();
 
@@ -36,6 +37,7 @@ export function initializeProviderAdapters(
         "shiprocket_provider_adapter_registered",
       );
     }
+    logShiprocketOperationalTrackingReadiness();
   }
 
   initializedRegistries.add(registry);

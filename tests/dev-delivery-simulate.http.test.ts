@@ -21,6 +21,7 @@ import { InMemoryOtpRepository } from "./helpers/in-memory-otp-repository.js";
 import { InMemoryOrchestrationRepository } from "./helpers/in-memory-orchestration-repository.js";
 import { InMemoryProviderRepository } from "./helpers/in-memory-provider-repository.js";
 import { InMemoryTrackingRepository } from "./helpers/in-memory-tracking-repository.js";
+import { InMemoryCancellationRepository } from "./helpers/in-memory-cancellation-repository.js";
 import { seedBookedDelivery } from "./helpers/operational-test-helpers.js";
 
 describe("Dev delivery simulate HTTP", () => {
@@ -65,7 +66,14 @@ describe("Dev delivery simulate HTTP", () => {
       driverRepo,
       lifecycle,
     );
-    const trackingService = new TrackingService(deliveryRepo, trackingRepo, lifecycle);
+    const trackingService = new TrackingService(
+      deliveryRepo,
+      trackingRepo,
+      lifecycle,
+      undefined,
+      bookingRepo,
+      new InMemoryCancellationRepository(),
+    );
     const devSimulateService = new DevDeliverySimulateService(
       deliveryRepo,
       bookingRepo,

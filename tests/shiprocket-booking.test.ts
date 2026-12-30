@@ -14,10 +14,13 @@ vi.mock("../src/config/env.js", async (importOriginal) => {
       SHIPROCKET_PICKUP_LOCATION: "Doot Test Pickup",
       SHIPROCKET_AUTH_EMAIL: "sandbox@example.com",
       SHIPROCKET_AUTH_PASSWORD: "secret-password",
+      // Deterministic policy for service tests — do not inherit developer .env.
+      SHIPROCKET_AWB_COURIER_POLICY: "REQUIRE_QUOTE_COURIER_ID",
     },
   };
 });
 
+import { env } from "../src/config/env.js";
 import type { BookingRequest } from "../src/modules/provider/contracts/booking.js";
 import { ProviderHttpClient } from "../src/modules/provider/adapters/provider-http-client.js";
 import { ShiprocketAuthService } from "../src/modules/provider/adapters/shiprocket/shiprocket-auth.service.js";
@@ -433,6 +436,8 @@ describe("Shiprocket booking lifecycle", () => {
   });
 
   it("rejects booking when courier id cannot be resolved", async () => {
+    expect(env.SHIPROCKET_AWB_COURIER_POLICY).toBe("REQUIRE_QUOTE_COURIER_ID");
+
     const auth = {
       getBearerToken: vi.fn(async () => "token-redacted"),
     } as unknown as ShiprocketAuthService;
@@ -456,6 +461,110 @@ describe("Shiprocket booking lifecycle", () => {
       category: "PROVIDER_VALIDATION_ERROR",
     });
     expect(http.request).not.toHaveBeenCalled();
+  });
+
+  it("books via provider default AWB assign when policy allows name-rate without courier id", async () => {
+    const createFixture = JSON.parse(
+      readFileSync(join(fixtureDir, "create-adhoc-success.json"), "utf8"),
+    );
+    const assignFixture = JSON.parse(
+      readFileSync(join(fixtureDir, "assign-awb-success.json"), "utf8"),
+    );
+    const showFixture = {
+      data: {
+        id: 16161616,
+        status: "NEW",
+        status_code: 1,
+        awb_code: "SR123456789IN",
+        shipments: [
+          {
+            id: 15151515,
+            courier_name: "Quick",
+            courier_id: 4242,
+          },
+        ],
+      },
+    };
+
+    const previousPolicy = env.SHIPROCKET_AWB_COURIER_POLICY;
+    env.SHIPROCKET_AWB_COURIER_POLICY = "ALLOW_PROVIDER_DEFAULT_ASSIGN";
+
+    const auth = {
+      getBearerToken: vi.fn(async () => "token-redacted"),
+    } as unknown as ShiprocketAuthService;
+
+    let showCalls = 0;
+    let assignBody: Record<string, unknown> | undefined;
+
+    const http = {
+      request: vi.fn(
+        async (_input: {
+          request: { path: string; method: string; body?: unknown };
+        }) => {
+          if (
+            _input.request.method === "GET" &&
+            _input.request.path.includes("orders/show")
+          ) {
+            showCalls += 1;
+            if (showCalls === 1) {
+              return { status: 404, data: {}, headers: {}, durationMs: 1 };
+            }
+            return { status: 200, data: showFixture, headers: {}, durationMs: 1 };
+          }
+          if (
+            _input.request.method === "POST" &&
+            _input.request.path.includes("create/adhoc")
+          ) {
+            return { status: 200, data: createFixture, headers: {}, durationMs: 1 };
+          }
+          if (
+            _input.request.method === "POST" &&
+            _input.request.path.includes("assign/awb")
+          ) {
+            assignBody = _input.request.body as Record<string, unknown>;
+            return { status: 200, data: assignFixture, headers: {}, durationMs: 1 };
+          }
+          return { status: 404, data: {}, headers: {}, durationMs: 1 };
+        },
+      ),
+    } as unknown as ProviderHttpClient;
+
+    const nameRateRequest: BookingRequest = {
+      ...bookingRequest,
+      providerQuoteId: "name:Quick:50",
+      providerMetadata: {
+        shiprocketHyperlocalRate: { courier_name: "Quick", rates: 50 },
+        shiprocketPickupPostcode: "110030",
+        shiprocketDeliveryPostcode: "122002",
+      },
+    };
+
+    try {
+      const booking = new ShiprocketBookingService(http, auth);
+      const result = await booking.createBooking(nameRateRequest, {
+        requestId: "req-default-assign",
+        config: runtimeConfig,
+      });
+
+      expect(result.outcome).toBe("BOOKED");
+      expect(result.metadata?.shiprocketCourierId).toBeUndefined();
+      expect(result.metadata?.shiprocketAssignMode).toBe(
+        "PROVIDER_DEFAULT_OMIT_COURIER_ID",
+      );
+      expect(result.metadata?.shiprocketAssignedCourierName).toBe("Quick");
+      expect(result.metadata?.shiprocketCourierReconciliationStatus).toBe("MATCHED");
+      expect(assignBody).toEqual({ shipment_id: 15151515 });
+      expect(assignBody).not.toHaveProperty("courier_id");
+      expect(
+        resolveShiprocketCourierId({
+          providerMetadata: nameRateRequest.providerMetadata,
+          providerQuoteId: nameRateRequest.providerQuoteId,
+        }),
+      ).toBeNull();
+      expect(http.request).toHaveBeenCalled();
+    } finally {
+      env.SHIPROCKET_AWB_COURIER_POLICY = previousPolicy;
+    }
   });
 
   it("skips adhoc create when an order already exists for the channel order id", async () => {

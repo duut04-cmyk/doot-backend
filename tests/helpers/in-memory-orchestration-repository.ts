@@ -157,6 +157,7 @@ export class InMemoryOrchestrationRepository implements IOrchestrationRepository
     score: number;
     scoreBreakdown: ScoreBreakdown;
     selectionReason: string;
+    controlledFirstLiveSelection?: boolean;
     quoteSnapshot: Record<string, unknown>;
     availabilitySnapshot: Record<string, unknown> | null;
     etaSnapshot: Record<string, unknown> | null;
@@ -173,6 +174,7 @@ export class InMemoryOrchestrationRepository implements IOrchestrationRepository
       score: input.score,
       scoreBreakdown: input.scoreBreakdown,
       selectionReason: input.selectionReason,
+      controlledFirstLiveSelection: input.controlledFirstLiveSelection ?? false,
       quoteSnapshot: input.quoteSnapshot,
       availabilitySnapshot: input.availabilitySnapshot,
       etaSnapshot: input.etaSnapshot,

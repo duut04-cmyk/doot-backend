@@ -1,5 +1,10 @@
 import { config as loadDotenv } from "dotenv";
 import { z } from "zod";
+import {
+  isSecureProductionOrigin,
+  isSecureProductionUrl,
+  isValidCorsOrigin,
+} from "./cors.config.js";
 
 loadDotenv({ override: false });
 
@@ -55,6 +60,18 @@ const envSchema = z
     RESEND_API_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
     RESEND_FROM_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
     EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().email().optional()),
+    RESEND_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+    WAITLIST_RESEND_WEBHOOK_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+    /** Hard per-request bound for Resend send calls (milliseconds). */
+    RESEND_SEND_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(120_000)
+      .default(30_000),
 
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
 
@@ -150,15 +167,6 @@ const envSchema = z
       z.string().min(1).optional(),
     ),
 
-    OPERATIONAL_POLLING_ENABLED: z
-      .preprocess((value) => value === "true" || value === true, z.boolean())
-      .optional()
-      .default(false),
-
-    OPERATIONAL_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
-
-    OPERATIONAL_POLL_BATCH_SIZE: z.coerce.number().int().positive().default(50),
-
     /** Periodic reconciliation sweep for PENDING (ambiguous) refunds. */
     REFUND_RECONCILIATION_ENABLED: z
       .preprocess((value) => value === "true" || value === true, z.boolean())
@@ -190,6 +198,12 @@ const envSchema = z
       .int()
       .positive()
       .default(900_000),
+
+    /** Explicit production waitlist launch gate (separate from admin runtime controls). */
+    WAITLIST_LAUNCH_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
 
     /** Customer track-page happy-path simulator (MOCK bookings only; never use in production). */
     ENABLE_DEV_DELIVERY_SIMULATE: z
@@ -274,7 +288,92 @@ const envSchema = z
       z.string().min(1).optional(),
     ),
 
+    /** Optional defaults for shiprocket-pickup-location-register CLI (operator-only). */
+    SHIPROCKET_PICKUP_REGISTER_CONTACT_NAME: z.preprocess(
+      emptyToUndefined,
+      z.string().min(1).optional(),
+    ),
+    SHIPROCKET_PICKUP_REGISTER_CONTACT_PHONE: z.preprocess(
+      emptyToUndefined,
+      z.string().min(10).optional(),
+    ),
+
+    /**
+     * When true in development only, replaces Shiprocket adhoc billing/shipping phones
+     * with the internal test MSISDN. Never permitted against live production API host.
+     */
+    SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+
+    /**
+     * AWB assignment courier policy. Default requires a numeric courier id from the quote.
+     * ALLOW_PROVIDER_DEFAULT_ASSIGN omits courier_id on assign/awb when no numeric id exists.
+     */
+    SHIPROCKET_AWB_COURIER_POLICY: z.preprocess(
+      (value) =>
+        typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined,
+      z
+        .enum(["REQUIRE_QUOTE_COURIER_ID", "ALLOW_PROVIDER_DEFAULT_ASSIGN"])
+        .optional()
+        .default("REQUIRE_QUOTE_COURIER_ID"),
+    ),
+
+    /**
+     * When true, Shiprocket hyperlocal quotes with courier_name + rates (no numeric courier id)
+     * may become customer-ELIGIBLE. Requires ALLOW_PROVIDER_DEFAULT_ASSIGN and a valid
+     * SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR. Default false — keep disabled until approved.
+     */
+    SHIPROCKET_CUSTOMER_NAME_RATE_BOOKING_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+
+    /**
+     * Max additional provider cost (INR) Doot will absorb per booking vs quoted provider cost.
+     * Fail closed when customer name-rate booking is enabled: missing/invalid/negative → reject.
+     * Do not silently default. Approved initial deployment value: 28.
+     */
+    SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).optional(),
+    ),
+
+    /**
+     * When true (non-production only), enables the explicit controlled first-live
+     * orchestration operator path for the Moh70→Chd22 fixture. Never used by customer APIs.
+     */
+    SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+
+    /**
+     * Must equal the derived database target id for controlled first-live CLIs
+     * (see shiprocket-controlled-first-live-database-guard.ts). Non-secret project ref only.
+     */
+    CONTROLLED_FIRST_LIVE_APPROVED_DATABASE_ID: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).optional(),
+    ),
+
+    /**
+     * Comma-separated derived database ids blocked for controlled CLIs when set
+     * (e.g. supabase:<pre_pilot_ref>). Disposable test env must include pre-pilot ref.
+     */
+    CONTROLLED_FIRST_LIVE_FORBIDDEN_DATABASE_IDS: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).optional(),
+    ),
+
     SHIPROCKET_WEBHOOK_ENABLED: z
+      .preprocess((value) => value === "true" || value === true, z.boolean())
+      .optional()
+      .default(false),
+
+    /** When true, attempt real-time tracking publish (no publisher ships in backend yet). */
+    TRACKING_WEBSOCKET_PUBLISH_ENABLED: z
       .preprocess((value) => value === "true" || value === true, z.boolean())
       .optional()
       .default(false),
@@ -355,7 +454,95 @@ const envSchema = z
       });
     }
 
+    if (data.WAITLIST_RESEND_WEBHOOK_ENABLED && !data.RESEND_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESEND_WEBHOOK_SECRET"],
+        message:
+          "RESEND_WEBHOOK_SECRET is required when WAITLIST_RESEND_WEBHOOK_ENABLED is true",
+      });
+    }
+
+    if (data.WAITLIST_LAUNCH_ENABLED) {
+      if (!data.DATABASE_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["DATABASE_URL"],
+          message: "DATABASE_URL is required when WAITLIST_LAUNCH_ENABLED is true",
+        });
+      }
+      if (!data.RESEND_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["RESEND_API_KEY"],
+          message: "RESEND_API_KEY is required when WAITLIST_LAUNCH_ENABLED is true",
+        });
+      }
+      if (!(data.EMAIL_FROM ?? data.RESEND_FROM_EMAIL)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["EMAIL_FROM"],
+          message:
+            "EMAIL_FROM or RESEND_FROM_EMAIL is required when WAITLIST_LAUNCH_ENABLED is true",
+        });
+      }
+      if (!data.FRONTEND_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["FRONTEND_URL"],
+          message:
+            "FRONTEND_URL is required when WAITLIST_LAUNCH_ENABLED is true (exact browser origin, e.g. https://app.example.com)",
+        });
+      } else if (!isValidCorsOrigin(data.FRONTEND_URL)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["FRONTEND_URL"],
+          message:
+            "FRONTEND_URL must be an exact browser origin without path, query, fragment, trailing slash, wildcard, or credentials",
+        });
+      }
+      if (!data.ADMIN_FRONTEND_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ADMIN_FRONTEND_URL"],
+          message:
+            "ADMIN_FRONTEND_URL is required when WAITLIST_LAUNCH_ENABLED is true (exact browser origin, e.g. https://admin.example.com)",
+        });
+      } else if (!isValidCorsOrigin(data.ADMIN_FRONTEND_URL)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ADMIN_FRONTEND_URL"],
+          message:
+            "ADMIN_FRONTEND_URL must be an exact browser origin without path, query, fragment, trailing slash, wildcard, or credentials",
+        });
+      }
+    }
+
     if (data.NODE_ENV === "production") {
+      for (const [field, value] of [
+        ["FRONTEND_URL", data.FRONTEND_URL],
+        ["ADMIN_FRONTEND_URL", data.ADMIN_FRONTEND_URL],
+      ] as const) {
+        if (value && !isSecureProductionOrigin(value)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} must be an exact HTTPS non-local origin in production`,
+          });
+        }
+      }
+      for (const [field, value] of [
+        ["CASHFREE_RETURN_URL", data.CASHFREE_RETURN_URL],
+        ["CASHFREE_NOTIFY_URL", data.CASHFREE_NOTIFY_URL],
+      ] as const) {
+        if (value && !isSecureProductionUrl(value)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} must be an HTTPS non-local URL in production`,
+          });
+        }
+      }
       if (data.PAYMENT_GATEWAY === "stub") {
         ctx.addIssue({
           code: "custom",
@@ -534,6 +721,90 @@ const envSchema = z
     }
 
     if (
+      data.SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE &&
+      data.NODE_ENV !== "development"
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE"],
+        message:
+          "SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE is only allowed when NODE_ENV=development",
+      });
+    }
+
+    if (data.SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE) {
+      let host: string | null;
+      try {
+        host = new URL(data.SHIPROCKET_API_BASE_URL).hostname.toLowerCase();
+      } catch {
+        host = null;
+      }
+      if (host === "apiv2.shiprocket.in") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE"],
+          message:
+            "SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE cannot be enabled with live production Shiprocket API host",
+        });
+      }
+    }
+
+    if (data.SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED) {
+      if (data.NODE_ENV === "production") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED"],
+          message:
+            "SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED must be false in production",
+        });
+      }
+      if (!data.SHIPROCKET_ENABLED) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED"],
+          message:
+            "SHIPROCKET_ENABLED must be true when controlled first-live orchestration is enabled",
+        });
+      }
+      if (data.SHIPROCKET_AWB_COURIER_POLICY !== "ALLOW_PROVIDER_DEFAULT_ASSIGN") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_CONTROLLED_FIRST_LIVE_ORCHESTRATION_ENABLED"],
+          message:
+            "SHIPROCKET_AWB_COURIER_POLICY must be ALLOW_PROVIDER_DEFAULT_ASSIGN when controlled first-live orchestration is enabled",
+        });
+      }
+    }
+
+    if (data.SHIPROCKET_CUSTOMER_NAME_RATE_BOOKING_ENABLED) {
+      if (data.SHIPROCKET_AWB_COURIER_POLICY !== "ALLOW_PROVIDER_DEFAULT_ASSIGN") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_CUSTOMER_NAME_RATE_BOOKING_ENABLED"],
+          message:
+            "SHIPROCKET_AWB_COURIER_POLICY must be ALLOW_PROVIDER_DEFAULT_ASSIGN when SHIPROCKET_CUSTOMER_NAME_RATE_BOOKING_ENABLED is true",
+        });
+      }
+      const capText =
+        data.SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR == null
+          ? ""
+          : String(data.SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR).trim();
+      const capOk =
+        capText.length > 0 &&
+        !/[eE]/.test(capText) &&
+        /^\d+(\.\d+)?$/.test(capText) &&
+        Number.isFinite(Number(capText));
+      if (!capOk) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR"],
+          message:
+            "SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR must be a non-negative finite INR amount when SHIPROCKET_CUSTOMER_NAME_RATE_BOOKING_ENABLED is true",
+        });
+      }
+    }
+
+    if (
       data.SHIPROCKET_WEBHOOK_TOKEN &&
       data.SHIPROCKET_WEBHOOK_API_KEY &&
       data.SHIPROCKET_WEBHOOK_TOKEN !== data.SHIPROCKET_WEBHOOK_API_KEY
@@ -582,12 +853,19 @@ const envSchema = z
             "CASHFREE_CLIENT_SECRET is required when PAYMENT_GATEWAY=cashfree or CASHFREE_ENABLED=true",
         });
       }
-      if (data.CASHFREE_ENVIRONMENT === "production") {
+      if (data.NODE_ENV === "production") {
+        if (data.CASHFREE_ENVIRONMENT !== "production") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["CASHFREE_ENVIRONMENT"],
+            message: "CASHFREE_ENVIRONMENT must be production when NODE_ENV=production",
+          });
+        }
+      } else if (data.CASHFREE_ENVIRONMENT === "production") {
         ctx.addIssue({
           code: "custom",
           path: ["CASHFREE_ENVIRONMENT"],
-          message:
-            "Cashfree production is not enabled; use CASHFREE_ENVIRONMENT=sandbox",
+          message: "CASHFREE_ENVIRONMENT=production requires NODE_ENV=production",
         });
       }
       if (data.PAYMENT_GATEWAY === "cashfree" && !data.CASHFREE_ENABLED) {
@@ -736,11 +1014,15 @@ export function getCashfreePgBaseUrl(): string {
 }
 
 export function isCashfreeConfigured(): boolean {
+  const environmentMatchesRuntime =
+    env.CASHFREE_ENVIRONMENT === "production"
+      ? env.NODE_ENV === "production"
+      : env.CASHFREE_ENVIRONMENT === "sandbox" && env.NODE_ENV !== "production";
   return Boolean(
     env.CASHFREE_ENABLED &&
     env.CASHFREE_CLIENT_ID &&
     env.CASHFREE_CLIENT_SECRET &&
-    env.CASHFREE_ENVIRONMENT === "sandbox",
+    environmentMatchesRuntime,
   );
 }
 
@@ -763,8 +1045,14 @@ export function requireCashfreeCredentials(): {
   if (!env.CASHFREE_ENABLED) {
     throw new Error("CASHFREE_ENABLED is false");
   }
-  if (env.CASHFREE_ENVIRONMENT !== "sandbox") {
-    throw new Error("Cashfree production is not enabled in Phase 2A");
+  if (env.CASHFREE_ENVIRONMENT === "production") {
+    if (env.NODE_ENV !== "production") {
+      throw new Error("Cashfree production credentials require NODE_ENV=production");
+    }
+  } else if (env.NODE_ENV === "production") {
+    throw new Error(
+      "Cashfree sandbox credentials are not allowed when NODE_ENV=production",
+    );
   }
   if (!env.CASHFREE_CLIENT_ID || !env.CASHFREE_CLIENT_SECRET) {
     throw new Error("Cashfree client credentials are not configured");

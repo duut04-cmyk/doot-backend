@@ -176,7 +176,18 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
   }
 
   async saveCreateIdempotency(input: PaymentCreateIdempotencyRecord): Promise<void> {
-    this.idempotency.set(`${input.customerId}:${input.key}`, input);
+    const mapKey = `${input.customerId}:${input.key}`;
+    if (this.idempotency.has(mapKey)) {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Unique constraint failed on the fields: (`customerId`,`key`)",
+        {
+          code: "P2002",
+          clientVersion: "test",
+          meta: { target: ["customerId", "key"] },
+        },
+      );
+    }
+    this.idempotency.set(mapKey, input);
   }
 
   async createPayment(input: {
@@ -186,6 +197,7 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
     currency: PaymentDto["currency"];
     gateway: PaymentDto["gateway"];
     pricingSource: PaymentPricingSource;
+    isOperatorFinanceTest?: boolean;
   }): Promise<PaymentDto> {
     const payment: PaymentDto = {
       id: randomUUID(),
@@ -202,6 +214,7 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
       failedAt: null,
       expiredAt: null,
       refundedAmount: 0,
+      isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -326,6 +339,7 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
       reasonCode?: string | null;
       reason?: string | null;
       status?: RefundDto["status"];
+      isOperatorFinanceTest?: boolean;
     },
     _client?: unknown,
   ): Promise<RefundDto> {
@@ -349,6 +363,12 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
       idempotencyKey: input.idempotencyKey,
       requestedAt: new Date(),
       processedAt: null,
+      failureCode: null,
+      failureMessage: null,
+      reconciliationAttempts: 0,
+      lastReconciledAt: null,
+      nextReconciliationAt: null,
+      isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -364,6 +384,11 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
     gatewayRefundId?: string | null;
     gatewayRefundReference?: string | null;
     processedAt?: Date | null;
+    failureCode?: string | null;
+    failureMessage?: string | null;
+    lastReconciledAt?: Date | null;
+    nextReconciliationAt?: Date | null;
+    incrementReconciliationAttempts?: boolean;
   }): Promise<RefundDto | null> {
     const current = this.refunds.get(input.refundId);
     if (!current || !input.fromStatuses.includes(current.status)) {
@@ -382,6 +407,72 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
           : current.gatewayRefundReference,
       processedAt:
         input.processedAt !== undefined ? input.processedAt : current.processedAt,
+      failureCode:
+        input.failureCode !== undefined ? input.failureCode : current.failureCode,
+      failureMessage:
+        input.failureMessage !== undefined
+          ? input.failureMessage
+          : current.failureMessage,
+      lastReconciledAt:
+        input.lastReconciledAt !== undefined
+          ? input.lastReconciledAt
+          : current.lastReconciledAt,
+      nextReconciliationAt:
+        input.nextReconciliationAt !== undefined
+          ? input.nextReconciliationAt
+          : current.nextReconciliationAt,
+      reconciliationAttempts: input.incrementReconciliationAttempts
+        ? current.reconciliationAttempts + 1
+        : current.reconciliationAttempts,
+      updatedAt: new Date(),
+    };
+    this.refunds.set(updated.id, updated);
+    return updated;
+  }
+
+  async listPendingRefunds(input: { limit: number; now: Date }): Promise<RefundDto[]> {
+    return [...this.refunds.values()]
+      .filter(
+        (refund) =>
+          refund.status === "PENDING" &&
+          (refund.nextReconciliationAt === null ||
+            refund.nextReconciliationAt.getTime() <= input.now.getTime()),
+      )
+      .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime())
+      .slice(0, Math.max(1, Math.min(input.limit, 100)));
+  }
+
+  async recordRefundReconciliation(input: {
+    refundId: string;
+    failureCode?: string | null;
+    failureMessage?: string | null;
+    lastReconciledAt?: Date | null;
+    nextReconciliationAt?: Date | null;
+    incrementAttempts?: boolean;
+  }): Promise<RefundDto | null> {
+    const current = this.refunds.get(input.refundId);
+    if (!current) {
+      return null;
+    }
+    const updated = {
+      ...current,
+      failureCode:
+        input.failureCode !== undefined ? input.failureCode : current.failureCode,
+      failureMessage:
+        input.failureMessage !== undefined
+          ? input.failureMessage
+          : current.failureMessage,
+      lastReconciledAt:
+        input.lastReconciledAt !== undefined
+          ? input.lastReconciledAt
+          : current.lastReconciledAt,
+      nextReconciliationAt:
+        input.nextReconciliationAt !== undefined
+          ? input.nextReconciliationAt
+          : current.nextReconciliationAt,
+      reconciliationAttempts: input.incrementAttempts
+        ? current.reconciliationAttempts + 1
+        : current.reconciliationAttempts,
       updatedAt: new Date(),
     };
     this.refunds.set(updated.id, updated);
@@ -399,6 +490,7 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
     description?: string | null;
     idempotencyKey: string;
     metadata?: Record<string, unknown> | null;
+    isOperatorFinanceTest?: boolean;
   }): Promise<LedgerEntryDto> {
     if (this.ledger.has(input.idempotencyKey)) {
       throw new Error("Duplicate ledger idempotency key");
@@ -415,6 +507,7 @@ export class InMemoryPaymentRepository implements IPaymentRepository {
       description: input.description ?? null,
       idempotencyKey: input.idempotencyKey,
       metadata: input.metadata ?? null,
+      isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       createdAt: new Date(),
     };
     this.ledger.set(input.idempotencyKey, entry);

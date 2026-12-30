@@ -22,6 +22,8 @@ import { shiprocketAuthenticatedReadRequest } from "./shiprocket-authenticated-h
 import { SHIPROCKET_JSON_READ_HEADERS } from "./shiprocket.constants.js";
 import { buildHyperlocalServiceabilityPath } from "./shiprocket-hyperlocal.query.js";
 import { parseShiprocketHyperlocalServiceability } from "./shiprocket-hyperlocal.parser.js";
+import { knownFirstLiveRoutePostcodesForCoordinates } from "./shiprocket-controlled-first-live.fixture-match.js";
+import { env } from "../../../../config/env.js";
 import type { ParsedHyperlocalRateCandidate } from "./shiprocket.types.js";
 
 export type ShiprocketHyperlocalFetchResult = {
@@ -91,14 +93,46 @@ export class ShiprocketHyperlocalServiceabilityService {
         request.drop.longitude,
       );
 
-      const [pickupGeo, dropGeo] = await Promise.all([
-        this.geocoding.reverseGeocode(pickupCoords.latitude, pickupCoords.longitude),
-        this.geocoding.reverseGeocode(dropCoords.latitude, dropCoords.longitude),
-      ]);
+      const fixturePins = knownFirstLiveRoutePostcodesForCoordinates(
+        pickupCoords.latitude,
+        pickupCoords.longitude,
+        dropCoords.latitude,
+        dropCoords.longitude,
+      );
+
+      const [pickupGeo, dropGeo] = fixturePins
+        ? [
+            {
+              postalCode: fixturePins.pickupPostcode,
+              formattedAddress: null,
+              city: fixturePins.pickupCity,
+              state: fixturePins.pickupState,
+            },
+            {
+              postalCode: fixturePins.deliveryPostcode,
+              formattedAddress: null,
+              city: fixturePins.deliveryCity,
+              state: fixturePins.deliveryState,
+            },
+          ]
+        : await Promise.all([
+            this.geocoding.reverseGeocode(
+              pickupCoords.latitude,
+              pickupCoords.longitude,
+            ),
+            this.geocoding.reverseGeocode(dropCoords.latitude, dropCoords.longitude),
+          ]);
+
+      const pickupPostcode = pickupGeo.postalCode;
+      const deliveryPostcode = dropGeo.postalCode;
+      const pickupCity = pickupGeo.city;
+      const pickupState = pickupGeo.state;
+      const deliveryCity = dropGeo.city;
+      const deliveryState = dropGeo.state;
 
       const path = buildHyperlocalServiceabilityPath({
-        pickupPostcode: pickupGeo.postalCode,
-        deliveryPostcode: dropGeo.postalCode,
+        pickupPostcode,
+        deliveryPostcode,
         latFrom: pickupCoords.latitude,
         longFrom: pickupCoords.longitude,
         latTo: dropCoords.latitude,
@@ -187,17 +221,19 @@ export class ShiprocketHyperlocalServiceabilityService {
         checkedAt,
       };
 
+      const billingEmail = env.SHIPROCKET_AUTH_EMAIL?.trim();
       const candidates = parsed.candidates.map((candidate) => ({
         quote: toQuote(candidate),
         providerMetadata: {
           shiprocketHyperlocalRate: candidate.raw,
           shiprocketCourierName: candidate.courierName,
-          shiprocketPickupPostcode: pickupGeo.postalCode,
-          shiprocketDeliveryPostcode: dropGeo.postalCode,
-          ...(pickupGeo.city ? { shiprocketPickupCity: pickupGeo.city } : {}),
-          ...(pickupGeo.state ? { shiprocketPickupState: pickupGeo.state } : {}),
-          ...(dropGeo.city ? { shiprocketDeliveryCity: dropGeo.city } : {}),
-          ...(dropGeo.state ? { shiprocketDeliveryState: dropGeo.state } : {}),
+          shiprocketPickupPostcode: pickupPostcode,
+          shiprocketDeliveryPostcode: deliveryPostcode,
+          ...(pickupCity ? { shiprocketPickupCity: pickupCity } : {}),
+          ...(pickupState ? { shiprocketPickupState: pickupState } : {}),
+          ...(deliveryCity ? { shiprocketDeliveryCity: deliveryCity } : {}),
+          ...(deliveryState ? { shiprocketDeliveryState: deliveryState } : {}),
+          ...(billingEmail ? { shiprocketBillingEmail: billingEmail } : {}),
         },
       }));
 
@@ -207,12 +243,12 @@ export class ShiprocketHyperlocalServiceabilityService {
         candidates,
         warnings: [],
         shiprocketHyperlocalRates: parsed.rawEntries,
-        pickupPostcode: pickupGeo.postalCode,
-        deliveryPostcode: dropGeo.postalCode,
-        pickupCity: pickupGeo.city,
-        pickupState: pickupGeo.state,
-        deliveryCity: dropGeo.city,
-        deliveryState: dropGeo.state,
+        pickupPostcode,
+        deliveryPostcode,
+        pickupCity,
+        pickupState,
+        deliveryCity,
+        deliveryState,
       };
     } catch (error) {
       if (error instanceof GeocodingValidationError) {

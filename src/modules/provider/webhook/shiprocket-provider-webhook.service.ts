@@ -19,6 +19,10 @@ import {
   shiprocketWebhookProviderEventKey,
 } from "../adapters/shiprocket/shiprocket-webhook.normalize.js";
 import { verifyShiprocketWebhookApiKey } from "../adapters/shiprocket/shiprocket-webhook.verify.js";
+import {
+  redactProviderApiJson,
+  truncateRawWebhookBody,
+} from "../adapters/provider-api-redaction.js";
 import type { NormalizedProviderWebhookEvent } from "../contracts/webhook.js";
 import {
   prismaProviderDeliveryLinkResolver,
@@ -81,6 +85,43 @@ export class ShiprocketProviderWebhookService {
     }
   }
 
+  private async persistIngressEvent(input: {
+    requestId: string;
+    providerEventKey: string;
+    eventType: string;
+    signatureVerified: boolean;
+    payloadHash: string;
+    payload: unknown;
+    processingStatus: ProviderWebhookProcessingStatus;
+    processingError: string;
+  }): Promise<void> {
+    try {
+      await this.webhookEvents.createReceivedEvent({
+        providerCode: SHIPROCKET_PROVIDER_CODE,
+        eventType: input.eventType,
+        providerEventKey: input.providerEventKey,
+        providerOrderId: null,
+        providerDeliveryId: null,
+        correlationId: input.requestId,
+        eventDatetime: new Date(),
+        signatureVerified: input.signatureVerified,
+        payloadHash: input.payloadHash,
+        payload: redactProviderApiJson(input.payload),
+        normalizedEvent: null,
+        processingStatus: input.processingStatus,
+        processingError: input.processingError,
+      });
+    } catch (error) {
+      if (error instanceof ProviderWebhookDuplicateEventError) {
+        return;
+      }
+      logger.error(
+        { requestId: input.requestId, err: error },
+        "shiprocket_webhook_ingress_persist_failed",
+      );
+    }
+  }
+
   /**
    * Ingest Shiprocket tracking webhooks.
    *
@@ -93,12 +134,95 @@ export class ShiprocketProviderWebhookService {
     rawBody: string;
     apiKey: string | undefined;
   }): Promise<ShiprocketWebhookHandleResult> {
-    this.assertEnabledAndAuthenticated(input.apiKey);
+    const payloadHash = hashShiprocketWebhookPayload(input.rawBody);
+    const bodyBytes = Buffer.byteLength(input.rawBody, "utf8");
 
-    if (Buffer.byteLength(input.rawBody, "utf8") > SHIPROCKET_WEBHOOK_MAX_BODY_BYTES) {
+    if (!env.SHIPROCKET_WEBHOOK_ENABLED) {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:disabled:${input.requestId}`,
+        eventType: "INGRESS_DISABLED",
+        signatureVerified: false,
+        payloadHash,
+        payload: {
+          ingress: true,
+          bodyBytes,
+          rawPreview: truncateRawWebhookBody(input.rawBody, 2048),
+        },
+        processingStatus: "IGNORED",
+        processingError: "webhook_disabled",
+      });
+      throw new AppError("Shiprocket webhooks are disabled.", {
+        statusCode: 404,
+        code: ErrorCodes.NOT_FOUND,
+      });
+    }
+
+    if (bodyBytes > SHIPROCKET_WEBHOOK_MAX_BODY_BYTES) {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:oversize:${input.requestId}`,
+        eventType: "INGRESS_OVERSIZE",
+        signatureVerified: false,
+        payloadHash,
+        payload: {
+          ingress: true,
+          bodyBytes,
+          maxBytes: SHIPROCKET_WEBHOOK_MAX_BODY_BYTES,
+        },
+        processingStatus: "IGNORED",
+        processingError: "payload_too_large",
+      });
       throw new AppError("Shiprocket webhook payload too large.", {
         statusCode: 413,
         code: ErrorCodes.VALIDATION_ERROR,
+      });
+    }
+
+    let configuredKey: string;
+    try {
+      configuredKey = requireShiprocketWebhookApiKey();
+    } catch (error) {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:unconfigured:${input.requestId}`,
+        eventType: "INGRESS_UNCONFIGURED",
+        signatureVerified: false,
+        payloadHash,
+        payload: {
+          ingress: true,
+          bodyBytes,
+          rawPreview: truncateRawWebhookBody(input.rawBody, 2048),
+        },
+        processingStatus: "IGNORED",
+        processingError: "webhook_secret_missing",
+      });
+      throw error;
+    }
+
+    const signatureVerified = verifyShiprocketWebhookApiKey({
+      suppliedKey: input.apiKey,
+      configuredKey,
+    });
+
+    if (!signatureVerified) {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:auth_failed:${input.requestId}`,
+        eventType: "INGRESS_AUTH_FAILED",
+        signatureVerified: false,
+        payloadHash,
+        payload: {
+          ingress: true,
+          bodyBytes,
+          rawPreview: truncateRawWebhookBody(input.rawBody, 2048),
+        },
+        processingStatus: "IGNORED",
+        processingError: "invalid_api_key",
+      });
+      throw new AppError("Invalid Shiprocket webhook API key.", {
+        statusCode: 401,
+        code: ErrorCodes.INVALID_PROVIDER_WEBHOOK_SIGNATURE,
       });
     }
 
@@ -106,6 +230,20 @@ export class ShiprocketProviderWebhookService {
     try {
       payload = JSON.parse(input.rawBody) as unknown;
     } catch {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:malformed:${input.requestId}`,
+        eventType: "INGRESS_MALFORMED_JSON",
+        signatureVerified: true,
+        payloadHash,
+        payload: {
+          ingress: true,
+          bodyBytes,
+          rawPreview: truncateRawWebhookBody(input.rawBody, 4096),
+        },
+        processingStatus: "IGNORED",
+        processingError: "malformed_json",
+      });
       throw new AppError("Malformed Shiprocket webhook payload.", {
         statusCode: 400,
         code: ErrorCodes.VALIDATION_ERROR,
@@ -113,11 +251,20 @@ export class ShiprocketProviderWebhookService {
     }
 
     const normalized = normalizeShiprocketTrackingWebhook(payload);
-    const payloadHash = hashShiprocketWebhookPayload(input.rawBody);
     const providerEventKey = shiprocketWebhookProviderEventKey(payloadHash);
     const receivedAt = new Date().toISOString();
 
     if (normalized.action === "reject") {
+      await this.persistIngressEvent({
+        requestId: input.requestId,
+        providerEventKey: `shiprocket:ingress:rejected:${input.requestId}`,
+        eventType: "INGRESS_REJECTED",
+        signatureVerified: true,
+        payloadHash,
+        payload: sanitizeShiprocketWebhookPayloadForStorage(payload),
+        processingStatus: "IGNORED",
+        processingError: normalized.reason ?? "payload_rejected",
+      });
       throw new AppError("Invalid Shiprocket webhook payload.", {
         statusCode: 400,
         code: ErrorCodes.VALIDATION_ERROR,
@@ -137,6 +284,7 @@ export class ShiprocketProviderWebhookService {
       payload: payloadForStorage,
       payloadHash,
       normalizedEvent: stubEvent,
+      correlationId: input.requestId,
       signatureVerified: true,
       providerOrderId:
         normalized.action === "events" ? normalized.providerOrderId : null,
@@ -280,6 +428,7 @@ export class ShiprocketProviderWebhookService {
             metadata: {
               ...scan.metadata,
               skipForwardDeliveryLifecycle: scan.skipForwardDeliveryLifecycle,
+              providerWebhookEventId: eventRecord.id,
             },
           },
           metadata: scan.metadata,
@@ -406,6 +555,7 @@ export class ShiprocketProviderWebhookService {
     payload: unknown;
     payloadHash: string;
     normalizedEvent: NormalizedProviderWebhookEvent;
+    correlationId: string;
     signatureVerified: boolean;
     providerOrderId: string | null;
     providerAwb: string | null;
@@ -418,6 +568,7 @@ export class ShiprocketProviderWebhookService {
         providerEventKey: input.providerEventKey,
         providerOrderId: input.providerOrderId,
         providerDeliveryId: input.providerAwb,
+        correlationId: input.correlationId,
         eventDatetime: new Date(input.normalizedEvent.receivedAt),
         signatureVerified: input.signatureVerified,
         payloadHash: input.payloadHash,

@@ -6,6 +6,18 @@ export const SHIPROCKET_ADAPTER_VERSION = "1.0.0-phase1";
 
 export const SHIPROCKET_AUTH_PATH = "/v1/external/auth/login";
 
+export const SHIPROCKET_WALLET_BALANCE_PATH =
+  "/v1/external/account/details/wallet-balance";
+
+/** Freight wallet passbook — documented query: from, to, page, per_page, search. */
+export const SHIPROCKET_ACCOUNT_STATEMENT_PATH =
+  "/v1/external/account/details/statement";
+
+export const SHIPROCKET_PICKUP_LOCATIONS_PATH = "/v1/external/settings/company/pickup";
+
+export const SHIPROCKET_ADD_PICKUP_LOCATION_PATH =
+  "/v1/external/settings/company/addpickup";
+
 export const SHIPROCKET_HYPERLOCAL_SERVICEABILITY_PATH =
   "/v1/external/courier/serviceability";
 

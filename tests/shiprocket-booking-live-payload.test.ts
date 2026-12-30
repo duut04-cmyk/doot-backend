@@ -123,6 +123,16 @@ describe("Shiprocket live booking payload validation", () => {
     ).toThrow(/Pickup coordinates/);
   });
 
+  it("uses pickup_location from env only; billing_address from delivery pickup", () => {
+    const payload = buildShiprocketAdhocOrderPayload({
+      request: baseRequest,
+      strictLive: true,
+    });
+    expect(payload.billing_address).toBe("Pickup line");
+    expect(payload.pickup_location).toBe("Doot Live Test Pickup");
+    expect(payload.pickup_location).not.toBe(payload.billing_address);
+  });
+
   it("builds complete live payload with validated metadata", () => {
     const payload = buildShiprocketAdhocOrderPayload({
       request: baseRequest,
@@ -134,5 +144,7 @@ describe("Shiprocket live booking payload validation", () => {
     expect(payload.billing_state).toBe("Maharashtra");
     expect(payload.billing_email).toBe("billing@example.test");
     expect(payload.payment_method).toBe("Prepaid");
+    expect(payload.billing_phone).toBe(9876543210);
+    expect(payload.shipping_phone).toBe(9811122233);
   });
 });

@@ -191,4 +191,47 @@ describe("ProviderHttpClient Shiprocket lifecycle artifacts", () => {
     expect(writes).toHaveLength(1);
     setShiprocketLiveLifecycleArtifactRecorder(null);
   });
+
+  it("throws AUDIT_PERSIST_FAILED when createBooking succeeds but audit insert fails", async () => {
+    const { providerApiCallService } =
+      await import("../src/modules/provider/provider-api-call.service.js");
+    const persistSpy = vi
+      .spyOn(providerApiCallService, "persist")
+      .mockResolvedValue({ persisted: false, persistError: "db down" });
+
+    setShiprocketLiveLifecycleArtifactRecorder({
+      runId: "audit-fail",
+      runDirectory: "/tmp/audit-fail",
+      recordHttpExchange: async () => {},
+      recordDbSnapshot: async () => {},
+    });
+
+    const client = new ProviderHttpClient(
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ order_id: 999, shipment_id: 888 }), {
+            status: 200,
+          }),
+      ) as never,
+    );
+
+    await expect(
+      client.request({
+        config: shiprocketConfig,
+        operation: "createBooking",
+        requestId: "req-audit-fail",
+        request: {
+          method: "POST",
+          path: "/v1/external/orders/create/adhoc",
+          body: { order_id: "DOOT-1" },
+        },
+      }),
+    ).rejects.toMatchObject({
+      providerErrorCode: "AUDIT_PERSIST_FAILED:999",
+      retryable: false,
+    });
+
+    persistSpy.mockRestore();
+    setShiprocketLiveLifecycleArtifactRecorder(null);
+  });
 });
