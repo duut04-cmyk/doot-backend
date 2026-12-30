@@ -16,10 +16,7 @@ export interface GoogleCredentialVerifier {
   verifyIdToken(credential: string): Promise<VerifiedGoogleIdentity>;
 }
 
-const GOOGLE_ISSUERS = new Set([
-  "accounts.google.com",
-  "https://accounts.google.com",
-]);
+const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 
 export class GoogleIdTokenVerifier implements GoogleCredentialVerifier {
   private readonly client: OAuth2Client;
@@ -67,9 +64,7 @@ export class GoogleIdTokenVerifier implements GoogleCredentialVerifier {
     }
   }
 
-  private normalizePayload(
-    payload: TokenPayload | undefined,
-  ): VerifiedGoogleIdentity {
+  private normalizePayload(payload: TokenPayload | undefined): VerifiedGoogleIdentity {
     if (!payload) {
       throw new AppError("Invalid Google credential.", {
         statusCode: 401,

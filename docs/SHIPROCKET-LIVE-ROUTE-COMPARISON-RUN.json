@@ -1,0 +1,338 @@
+{
+  "runId": "9b0ae026",
+  "startedAt": "2026-11-15T05:04:20.493Z",
+  "bookingEnabled": false,
+  "parcelAssumptions": {
+    "packageType": "PARCEL",
+    "weightKg": 1,
+    "lengthCm": 10,
+    "widthCm": 10,
+    "heightCm": 10,
+    "quantity": 1,
+    "note": "1 kg PARCEL; 10×10×10 cm; qty 1; COD 0 on serviceability GET."
+  },
+  "mutatingBlocked": 0,
+  "authAuditIds": [],
+  "routes": [
+    {
+      "routeId": "chd17-pkl08",
+      "label": "Chandigarh Sector 17 → Panchkula Sector 8",
+      "correlationId": "shiprocket-two-routes-9b0ae026-chd17-pkl08",
+      "status": "ok",
+      "parcel": {
+        "packageType": "PARCEL",
+        "weightKg": 1,
+        "lengthCm": 10,
+        "widthCm": 10,
+        "heightCm": 10,
+        "quantity": 1
+      },
+      "geocoding": {
+        "pickup": {
+          "query": "Sector 17, Chandigarh, India",
+          "forward": {
+            "latitude": 30.7410517,
+            "longitude": 76.779015,
+            "formattedAddress": "Sector 17, Chandigarh, India"
+          },
+          "reverse": {
+            "postalCode": "160017",
+            "formattedAddress": "PQRH+CJC Stadium, 17E, Sector 17, Chandigarh, 160017, India",
+            "city": "Chandigarh",
+            "state": "Chandigarh"
+          },
+          "validation": {
+            "ok": true,
+            "reason": null
+          }
+        },
+        "drop": {
+          "query": "Sector 8, Panchkula, Haryana, India",
+          "forward": {
+            "latitude": 30.69964169999999,
+            "longitude": 76.844708,
+            "formattedAddress": "Sector 8, Panchkula, Haryana, India"
+          },
+          "reverse": {
+            "postalCode": "134109",
+            "formattedAddress": "MRXV+VV4, Sector 8, Panchkula, Haryana 134109, India",
+            "city": "Panchkula",
+            "state": "Haryana"
+          },
+          "validation": {
+            "ok": true,
+            "reason": null
+          }
+        }
+      },
+      "shiprocketPostcodesUsed": {
+        "pickup": "160017",
+        "delivery": "134109",
+        "pickupCity": "Chandigarh",
+        "deliveryCity": "Panchkula"
+      },
+      "serviceability": {
+        "serviceable": true,
+        "reason": null,
+        "candidateCount": 1
+      },
+      "probeQuote": {
+        "serviceable": true,
+        "available": true,
+        "amountInr": 121,
+        "currency": "INR",
+        "estimatedDeliveryMinutes": 15
+      },
+      "courierOptions": [
+        {
+          "index": 0,
+          "courierName": "Shiprocket Quick",
+          "courierCompanyId": null,
+          "providerQuoteId": "Shiprocket Quick-0",
+          "amountInr": 121,
+          "currency": "INR",
+          "estimatedDeliveryMinutes": 15,
+          "eligible": true
+        }
+      ],
+      "cheapestEligible": {
+        "courierName": "Shiprocket Quick",
+        "amountInr": 121,
+        "estimatedDeliveryMinutes": 15,
+        "providerQuoteId": "Shiprocket Quick-0"
+      },
+      "dootOrchestration": {
+        "eligible": true,
+        "winner": {
+          "evaluationId": "chd17-pkl08-0",
+          "score": 100,
+          "amountInr": 121,
+          "estimatedDeliveryMinutes": 15,
+          "scoreBreakdown": {
+            "price": 100,
+            "eta": 100,
+            "availability": null,
+            "providerPriority": 100,
+            "serviceQuality": null,
+            "applicableWeightSum": 75,
+            "rawWeightedScore": 7500
+          }
+        }
+      },
+      "providerApiCallIds": [
+        {
+          "id": "b084cc57-2306-45da-8680-d9064fefe279",
+          "operation": "checkServiceability",
+          "httpMethod": "GET",
+          "httpStatus": 200,
+          "success": true,
+          "endpointPath": "/v1/external/courier/serviceability"
+        },
+        {
+          "id": "a877b4f7-ba53-4f48-af86-21dbca586668",
+          "operation": "checkServiceability",
+          "httpMethod": "GET",
+          "httpStatus": 200,
+          "success": true,
+          "endpointPath": "/v1/external/courier/serviceability"
+        }
+      ],
+      "sanitizedProviderResponses": [
+        {
+          "auditId": "b084cc57-2306-45da-8680-d9064fefe279",
+          "httpStatus": 200,
+          "responsePayload": {
+            "data": [
+              {
+                "etd": "Nov 15, 2026",
+                "rates": 121,
+                "distance": 9.57,
+                "etd_hours": 1,
+                "rto_rates": 121,
+                "courier_name": "Shiprocket Quick"
+              }
+            ],
+            "status": true
+          }
+        },
+        {
+          "auditId": "a877b4f7-ba53-4f48-af86-21dbca586668",
+          "httpStatus": 200,
+          "responsePayload": {
+            "data": [
+              {
+                "etd": "Nov 15, 2026",
+                "rates": 121,
+                "distance": 9.57,
+                "etd_hours": 1,
+                "rto_rates": 121,
+                "courier_name": "Shiprocket Quick"
+              }
+            ],
+            "status": true
+          }
+        }
+      ]
+    },
+    {
+      "routeId": "moh70-chd22",
+      "label": "Mohali Sector 70 → Chandigarh Sector 22",
+      "correlationId": "shiprocket-two-routes-9b0ae026-moh70-chd22",
+      "status": "ok",
+      "parcel": {
+        "packageType": "PARCEL",
+        "weightKg": 1,
+        "lengthCm": 10,
+        "widthCm": 10,
+        "heightCm": 10,
+        "quantity": 1
+      },
+      "geocoding": {
+        "pickup": {
+          "query": "Sector 70, Mohali, Punjab, India",
+          "forward": {
+            "latitude": 30.6961314,
+            "longitude": 76.7158492,
+            "formattedAddress": "Sector 70, Sahibzada Ajit Singh Nagar, Punjab 160071, India"
+          },
+          "reverse": {
+            "postalCode": "160071",
+            "formattedAddress": "827, Sector 70, Sahibzada Ajit Singh Nagar, Punjab 160071, India",
+            "city": "Sahibzada Ajit Singh Nagar",
+            "state": "Punjab"
+          },
+          "validation": {
+            "ok": true,
+            "reason": null
+          }
+        },
+        "drop": {
+          "query": "Sector 22, Chandigarh, India",
+          "forward": {
+            "latitude": 30.7320385,
+            "longitude": 76.77263339999999,
+            "formattedAddress": "Sector 22, Chandigarh, India"
+          },
+          "reverse": {
+            "postalCode": "160022",
+            "formattedAddress": "PQJF+R36, Sector 22B, Sector 22, Chandigarh, 160022, India",
+            "city": "Chandigarh",
+            "state": "Chandigarh"
+          },
+          "validation": {
+            "ok": true,
+            "reason": null
+          }
+        }
+      },
+      "shiprocketPostcodesUsed": {
+        "pickup": "160071",
+        "delivery": "160022",
+        "pickupCity": "Sahibzada Ajit Singh Nagar",
+        "deliveryCity": "Chandigarh"
+      },
+      "serviceability": {
+        "serviceable": true,
+        "reason": null,
+        "candidateCount": 1
+      },
+      "probeQuote": {
+        "serviceable": true,
+        "available": true,
+        "amountInr": 105,
+        "currency": "INR",
+        "estimatedDeliveryMinutes": 15
+      },
+      "courierOptions": [
+        {
+          "index": 0,
+          "courierName": "Shiprocket Quick",
+          "courierCompanyId": null,
+          "providerQuoteId": "Shiprocket Quick-0",
+          "amountInr": 105,
+          "currency": "INR",
+          "estimatedDeliveryMinutes": 15,
+          "eligible": true
+        }
+      ],
+      "cheapestEligible": {
+        "courierName": "Shiprocket Quick",
+        "amountInr": 105,
+        "estimatedDeliveryMinutes": 15,
+        "providerQuoteId": "Shiprocket Quick-0"
+      },
+      "dootOrchestration": {
+        "eligible": true,
+        "winner": {
+          "evaluationId": "moh70-chd22-0",
+          "score": 100,
+          "amountInr": 105,
+          "estimatedDeliveryMinutes": 15,
+          "scoreBreakdown": {
+            "price": 100,
+            "eta": 100,
+            "availability": null,
+            "providerPriority": 100,
+            "serviceQuality": null,
+            "applicableWeightSum": 75,
+            "rawWeightedScore": 7500
+          }
+        }
+      },
+      "providerApiCallIds": [
+        {
+          "id": "13be0036-2540-4cf0-a237-0370c8b565bf",
+          "operation": "checkServiceability",
+          "httpMethod": "GET",
+          "httpStatus": 200,
+          "success": true,
+          "endpointPath": "/v1/external/courier/serviceability"
+        },
+        {
+          "id": "ec2b3d33-d145-4f87-a37f-986e39e633ce",
+          "operation": "checkServiceability",
+          "httpMethod": "GET",
+          "httpStatus": 200,
+          "success": true,
+          "endpointPath": "/v1/external/courier/serviceability"
+        }
+      ],
+      "sanitizedProviderResponses": [
+        {
+          "auditId": "13be0036-2540-4cf0-a237-0370c8b565bf",
+          "httpStatus": 200,
+          "responsePayload": {
+            "data": [
+              {
+                "etd": "Nov 15, 2026",
+                "rates": 105,
+                "distance": 7.27,
+                "etd_hours": 1,
+                "rto_rates": 105,
+                "courier_name": "Shiprocket Quick"
+              }
+            ],
+            "status": true
+          }
+        },
+        {
+          "auditId": "ec2b3d33-d145-4f87-a37f-986e39e633ce",
+          "httpStatus": 200,
+          "responsePayload": {
+            "data": [
+              {
+                "etd": "Nov 15, 2026",
+                "rates": 105,
+                "distance": 7.27,
+                "etd_hours": 1,
+                "rto_rates": 105,
+                "courier_name": "Shiprocket Quick"
+              }
+            ],
+            "status": true
+          }
+        }
+      ]
+    }
+  ]
+}

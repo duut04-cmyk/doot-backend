@@ -20,8 +20,7 @@ import type { CreateAuditInput } from "./provider.types.js";
 import { decimalToNumber } from "../delivery/delivery.types.js";
 
 export type ProviderDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+  Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 const providerInclude = {
   settings: true,
@@ -43,7 +42,10 @@ export type ProviderWithRelations = Provider & {
 
 export interface IProviderRepository {
   withTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
-  createAudit(input: CreateAuditInput, client?: ProviderDbClient): Promise<AdminAuditLog>;
+  createAudit(
+    input: CreateAuditInput,
+    client?: ProviderDbClient,
+  ): Promise<AdminAuditLog>;
   findById(providerId: string): Promise<ProviderWithRelations | null>;
   findByCode(code: string): Promise<Provider | null>;
   listProviders(): Promise<ProviderWithRelations[]>;
@@ -155,7 +157,10 @@ export class PrismaProviderRepository implements IProviderRepository {
     return getPrismaClient().$transaction(fn);
   }
 
-  createAudit(input: CreateAuditInput, client?: ProviderDbClient): Promise<AdminAuditLog> {
+  createAudit(
+    input: CreateAuditInput,
+    client?: ProviderDbClient,
+  ): Promise<AdminAuditLog> {
     return this.db(client).adminAuditLog.create({
       data: {
         adminUserId: input.adminUserId,
@@ -392,11 +397,15 @@ export function mapPackageLimits(
 ): import("./provider.types.js").ProviderPackageLimitsDto | null {
   if (!limits) return null;
   return {
-    minWeightKg: limits.minWeightKg == null ? null : decimalToNumber(limits.minWeightKg),
-    maxWeightKg: limits.maxWeightKg == null ? null : decimalToNumber(limits.maxWeightKg),
-    maxLengthCm: limits.maxLengthCm == null ? null : decimalToNumber(limits.maxLengthCm),
+    minWeightKg:
+      limits.minWeightKg == null ? null : decimalToNumber(limits.minWeightKg),
+    maxWeightKg:
+      limits.maxWeightKg == null ? null : decimalToNumber(limits.maxWeightKg),
+    maxLengthCm:
+      limits.maxLengthCm == null ? null : decimalToNumber(limits.maxLengthCm),
     maxWidthCm: limits.maxWidthCm == null ? null : decimalToNumber(limits.maxWidthCm),
-    maxHeightCm: limits.maxHeightCm == null ? null : decimalToNumber(limits.maxHeightCm),
+    maxHeightCm:
+      limits.maxHeightCm == null ? null : decimalToNumber(limits.maxHeightCm),
     maxVolumeCm3:
       limits.maxVolumeCm3 == null ? null : decimalToNumber(limits.maxVolumeCm3),
     supportedPackageTypes: limits.supportedPackageTypes,

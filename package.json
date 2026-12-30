@@ -29,6 +29,14 @@
     "probe:shiprocket-sandbox": "tsx scripts/shiprocket-sandbox-serviceability-probe.ts",
     "verify:shiprocket-sandbox-cancel": "tsx scripts/shiprocket-sandbox-cancel-verify.ts",
     "verify:shiprocket-live-lifecycle": "tsx scripts/shiprocket-live-lifecycle-runner.ts",
+    "verify:shiprocket-first-live-preflight": "tsx scripts/shiprocket-first-live-lifecycle.ts --stage preflight",
+    "verify:shiprocket-controlled-first-live-orchestrate": "tsx scripts/shiprocket-controlled-first-live-orchestrate.ts",
+    "verify:shiprocket-controlled-first-live-stub-payment": "tsx scripts/shiprocket-controlled-first-live-stub-payment.ts",
+    "verify:shiprocket-controlled-first-live-order-prep": "tsx scripts/shiprocket-controlled-first-live-order-prep.ts",
+    "verify:controlled-first-live-database-identity": "tsx scripts/controlled-first-live-database-identity.ts",
+    "verify:shiprocket-dedicated-test-env": "tsx scripts/shiprocket-dedicated-test-env.ts",
+    "verify:shiprocket-dedicated-test-cleanup": "tsx scripts/shiprocket-dedicated-test-cleanup.ts",
+    "verify:shiprocket-pickup-location-register": "tsx scripts/shiprocket-pickup-location-register.ts",
     "smoke:twilio-trial-template": "tsx scripts/twilio-trial-template-smoke.ts",
     "cert:browser-gate": "tsx --tsconfig ../customer-platform/tsconfig.json scripts/customer-browser-gate-verification.ts"
   },
@@ -43,6 +51,7 @@
     "express": "^5.2.1",
     "google-auth-library": "^11.0.2",
     "helmet": "^8.3.0",
+    "ioredis": "^5.11.1",
     "jsonwebtoken": "^9.0.3",
     "libphonenumber-js": "^1.13.13",
     "pino": "^10.3.1",
@@ -51,7 +60,7 @@
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
     "twilio": "^5.13.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,mjs,cjs}": [
@@ -73,7 +82,7 @@
     "@types/supertest": "^7.2.1",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
-    "eslint": "^10.10.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.1.8",
     "husky": "^9.1.7",
     "lint-staged": "^17.5.1",
@@ -82,8 +91,14 @@
     "supertest": "^7.2.2",
     "tsx": "^4.23.13",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.70.0",
-    "vitest": "^4.1.11"
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "deepmerge-ts": "8.0.0",
+    "effect": "3.22.1",
+    "glob": "15.0.20",
+    "minimatch": "11.0.31"
   },
   "allowScripts": {
     "bcrypt@6.0.0": true

@@ -3,10 +3,7 @@ import { Router } from "express";
 import { authenticate } from "../../core/middleware/authenticate.js";
 import { requireRole } from "../../core/middleware/authorize.js";
 import { validateRequest } from "../../core/validation/index.js";
-import {
-  deliveryController,
-  type DeliveryController,
-} from "./delivery.controller.js";
+import { deliveryController, type DeliveryController } from "./delivery.controller.js";
 import { deliveryIdParamsSchema } from "./delivery.schema.js";
 
 type AuthenticateMiddleware = (

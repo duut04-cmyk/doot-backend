@@ -1,0 +1,19 @@
+{
+  "data": {
+    "id": 16161617,
+    "status": "NEW",
+    "awb_code": "SR987654321IN",
+    "awb_data": {
+      "awb": "SR987654321IN",
+      "charges": {
+        "freight_charges": "",
+        "applied_weight_amount": "",
+        "charged_weight_amount": "",
+        "cod_charges": ""
+      }
+    },
+    "shipments": {
+      "id": 15151516
+    }
+  }
+}

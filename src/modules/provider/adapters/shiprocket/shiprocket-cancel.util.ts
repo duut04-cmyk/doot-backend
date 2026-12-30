@@ -1,6 +1,10 @@
 import type { QuoteSnapshot } from "../../../booking/booking.types.js";
 import { resolveShiprocketProviderMetadata } from "../../../booking/booking.quote-snapshot.js";
-import { isValidShiprocketOrderId } from "./shiprocket-order-show.parse.js";
+import {
+  isValidShiprocketAwbCode,
+  isValidShiprocketOrderId,
+  isValidShiprocketShipmentId,
+} from "./shiprocket-order-show.parse.js";
 
 /**
  * Shiprocket Passbook / wallet freight credits from provider cancellation are
@@ -27,6 +31,42 @@ export function resolveShiprocketNumericOrderIdForCancel(input: {
   }
 
   return null;
+}
+
+/**
+ * Post-AWB admin cancel requires AWB and/or shipment id already persisted
+ * (matches lifecycle preflight expectations after assign).
+ */
+export function hasShiprocketPostAwbCancelReferences(input: {
+  providerReference?: string | null;
+  quoteSnapshot: QuoteSnapshot;
+}): boolean {
+  const metadata = resolveShiprocketProviderMetadata(input.quoteSnapshot) ?? {};
+  const awb = metadata.shiprocketAwbCode;
+  if (typeof awb === "string" && isValidShiprocketAwbCode(awb)) {
+    return true;
+  }
+  const shipmentFromMeta = metadata.shiprocketShipmentId;
+  if (
+    typeof shipmentFromMeta === "string" &&
+    isValidShiprocketShipmentId(shipmentFromMeta)
+  ) {
+    return true;
+  }
+  if (
+    typeof shipmentFromMeta === "number" &&
+    Number.isFinite(shipmentFromMeta) &&
+    isValidShiprocketShipmentId(String(shipmentFromMeta))
+  ) {
+    return true;
+  }
+  if (
+    typeof input.providerReference === "string" &&
+    isValidShiprocketShipmentId(input.providerReference)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function parseShiprocketCancelErrorReason(body: unknown): string | null {

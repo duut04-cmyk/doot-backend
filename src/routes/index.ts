@@ -22,9 +22,14 @@ import {
   createAdminPaymentsRouter,
   createAdminRefundsRouter,
 } from "../modules/admin-finance/admin-finance.routes.js";
+import { createAdminProviderCostRouter } from "../modules/booking/booking-provider-cost-admin.routes.js";
 import { createTestSmsRouter } from "../modules/test-sms/test-sms.routes.js";
 import { createPaymentWebhookRouter } from "../modules/payment/webhook/payment-webhook.routes.js";
 import { createProviderWebhookRouter } from "../modules/provider/webhook/provider-webhook.routes.js";
+import { createWaitlistRouter } from "../modules/waitlist/waitlist.routes.js";
+import { createWaitlistResendWebhookRouter } from "../modules/waitlist/waitlist.webhook.routes.js";
+import type { WaitlistController } from "../modules/waitlist/waitlist.controller.js";
+import { createWaitlistAdminRouter } from "../modules/waitlist/waitlist.admin.routes.js";
 
 export function createApiV1Router(options?: {
   authController?: AuthController;
@@ -33,6 +38,7 @@ export function createApiV1Router(options?: {
   integrationController?: IntegrationController;
   settingsController?: SettingsController;
   providerController?: ProviderController;
+  waitlistController?: WaitlistController;
 }): Router {
   const router = Router();
 
@@ -45,6 +51,9 @@ export function createApiV1Router(options?: {
     });
   });
 
+  router.use("/waitlist/webhooks", createWaitlistResendWebhookRouter());
+  router.use("/waitlist", createWaitlistRouter(options?.waitlistController));
+  router.use("/admin/waitlist", createWaitlistAdminRouter());
   router.use("/auth", createAuthRouter(options?.authController));
   router.use("/deliveries", createDeliveryRouter(options?.deliveryController));
   router.use("/payments/webhooks", createPaymentWebhookRouter());
@@ -81,6 +90,7 @@ export function createApiV1Router(options?: {
   router.use("/admin/payments", createAdminPaymentsRouter());
   router.use("/admin/refunds", createAdminRefundsRouter());
   router.use("/admin/finance", createAdminFinanceRouter());
+  router.use("/admin/provider-cost", createAdminProviderCostRouter());
 
   if (env.NODE_ENV !== "production") {
     router.use("/test", createTestSmsRouter());

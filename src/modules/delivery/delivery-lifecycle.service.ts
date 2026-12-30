@@ -6,10 +6,7 @@ import {
   isStaleOperationalTransition,
   isTerminalDeliveryStatus,
 } from "./delivery.transitions.js";
-import {
-  deliveryRepository,
-  type IDeliveryRepository,
-} from "./delivery.repository.js";
+import { deliveryRepository, type IDeliveryRepository } from "./delivery.repository.js";
 
 export class DeliveryLifecycleService {
   constructor(
@@ -43,7 +40,10 @@ export class DeliveryLifecycleService {
       });
     }
 
-    if (isTerminalDeliveryStatus(input.currentStatus) && input.currentStatus !== input.toStatus) {
+    if (
+      isTerminalDeliveryStatus(input.currentStatus) &&
+      input.currentStatus !== input.toStatus
+    ) {
       return null;
     }
 

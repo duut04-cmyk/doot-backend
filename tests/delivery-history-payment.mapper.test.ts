@@ -51,6 +51,7 @@ describe("delivery-history-payment.mapper", () => {
       failedAt: null,
       expiredAt: null,
       refundedAmount: 194.7,
+      isOperatorFinanceTest: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     };

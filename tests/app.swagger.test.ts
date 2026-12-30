@@ -1,6 +1,6 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
+import { createApp, resolveSwaggerExposure } from "../src/app.js";
 
 describe("Swagger UI exposure", () => {
   it("serves Swagger UI when exposeSwagger is enabled", async () => {
@@ -28,5 +28,18 @@ describe("Swagger UI exposure", () => {
     const response = await request(app).get("/api-docs/swagger.json");
 
     expect(response.status).toBe(404);
+  });
+
+  it("always disables Swagger exposure in production, even if requested", async () => {
+    expect(resolveSwaggerExposure({ exposeSwagger: true }, "production")).toBe(false);
+    expect(resolveSwaggerExposure(undefined, "production")).toBe(false);
+    expect(resolveSwaggerExposure({ exposeSwagger: false }, "production")).toBe(false);
+  });
+
+  it("keeps Swagger enabled by default outside production unless disabled", () => {
+    expect(resolveSwaggerExposure(undefined, "test")).toBe(true);
+    expect(resolveSwaggerExposure(undefined, "development")).toBe(true);
+    expect(resolveSwaggerExposure({ exposeSwagger: false }, "test")).toBe(false);
+    expect(resolveSwaggerExposure({ exposeSwagger: true }, "test")).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import { ProviderAdapterError } from "../src/modules/provider/contracts/provider
 import { ProviderAdapterExecutor } from "../src/modules/provider/adapters/provider-adapter-executor.js";
 import { TrackingService } from "../src/modules/tracking/tracking.service.js";
 import { InMemoryBookingRepository } from "./helpers/in-memory-booking-repository.js";
+import { InMemoryCancellationRepository } from "./helpers/in-memory-cancellation-repository.js";
 import { InMemoryDeliveryRepository } from "./helpers/in-memory-delivery-repository.js";
 import { InMemoryDriverRepository } from "./helpers/in-memory-driver-repository.js";
 import { InMemoryOrchestrationRepository } from "./helpers/in-memory-orchestration-repository.js";
@@ -23,12 +24,14 @@ describe("OperationalRefreshService", () => {
   let providerRepo: InMemoryProviderRepository;
   let executeMock: ReturnType<typeof vi.fn>;
   let service: OperationalRefreshService;
+  let cancellationRepo: InMemoryCancellationRepository;
   const customerId = "11111111-1111-4111-8111-111111111111";
 
   beforeEach(() => {
     deliveryRepo = new InMemoryDeliveryRepository();
     bookingRepo = new InMemoryBookingRepository();
     trackingRepo = new InMemoryTrackingRepository();
+    cancellationRepo = new InMemoryCancellationRepository();
     driverRepo = new InMemoryDriverRepository();
     orchestrationRepo = new InMemoryOrchestrationRepository();
     providerRepo = new InMemoryProviderRepository();
@@ -50,6 +53,8 @@ describe("OperationalRefreshService", () => {
       trackingRepo,
       lifecycle,
       stubRefresh as unknown as OperationalRefreshService,
+      bookingRepo,
+      cancellationRepo,
     );
 
     service = new OperationalRefreshService(

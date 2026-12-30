@@ -6,8 +6,7 @@ import { ErrorCodes } from "../../core/errors/error-codes.js";
 import type { DeliveryFeedbackDto } from "./feedback.types.js";
 
 export type FeedbackDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+  Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 function mapRow(row: {
   id: string;

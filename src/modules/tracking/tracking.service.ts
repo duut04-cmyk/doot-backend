@@ -2,6 +2,14 @@ import type { DeliveryStatus, UserRole } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { loadAuthorizedDelivery } from "../delivery/delivery-access.js";
 import {
+  bookingRepository,
+  type IBookingRepository,
+} from "../booking/booking.repository.js";
+import {
+  cancellationRepository,
+  type ICancellationRepository,
+} from "../cancellation/cancellation.repository.js";
+import {
   deliveryRepository,
   type IDeliveryRepository,
 } from "../delivery/delivery.repository.js";
@@ -22,11 +30,18 @@ import {
   validateCoordinates,
 } from "./tracking.normalization.js";
 import { trackingRepository, type ITrackingRepository } from "./tracking.repository.js";
+import { isShiprocketPreConfirmationObservation } from "../provider/adapters/shiprocket/shiprocket-tracking-eligibility.js";
 
 const TRACKING_STATUS_TO_DELIVERY: Partial<Record<string, DeliveryStatus>> = {
   PICKED_UP: "PICKED_UP",
   IN_TRANSIT: "IN_TRANSIT",
 };
+
+const TERMINAL_DELIVERY_STATUSES: DeliveryStatus[] = [
+  "CANCELLED",
+  "FAILED",
+  "DELIVERED",
+];
 
 export class TrackingService {
   constructor(
@@ -34,6 +49,8 @@ export class TrackingService {
     private readonly trackingRepo: ITrackingRepository = trackingRepository,
     private readonly lifecycle: DeliveryLifecycleService = deliveryLifecycleService,
     private readonly operationalRefresh: OperationalRefreshService = operationalRefreshService,
+    private readonly bookingRepo: IBookingRepository = bookingRepository,
+    private readonly cancellationRepo: ICancellationRepository = cancellationRepository,
   ) {}
 
   async getTracking(input: { deliveryId: string; userId: string; role: UserRole }) {
@@ -251,6 +268,20 @@ export class TrackingService {
     });
     const normalizedStatus = normalizeProviderTrackingStatus(input.tracking.status);
 
+    const suppressForwardLifecycle = await this.shouldSuppressForwardDeliveryLifecycle({
+      deliveryId: input.deliveryId,
+      deliveryStatus: input.deliveryStatus,
+      providerBookingId: input.providerBookingId,
+      trackingMetadata: input.tracking.metadata,
+    });
+
+    const pointMetadata: Record<string, unknown> = {
+      ...(input.tracking.metadata ?? {}),
+    };
+    if (suppressForwardLifecycle.preConfirmationObservation) {
+      pointMetadata.preConfirmationObservation = true;
+    }
+
     const point = await this.trackingRepo.createPoint({
       deliveryId: input.deliveryId,
       providerBookingId: input.providerBookingId,
@@ -268,13 +299,10 @@ export class TrackingService {
       normalizedStatus,
       trackingUrl: input.tracking.trackingUrl,
       source: input.source,
-      metadata: input.tracking.metadata ?? null,
+      metadata: Object.keys(pointMetadata).length > 0 ? pointMetadata : null,
     });
 
-    const skipForwardLifecycle =
-      input.tracking.metadata?.skipForwardDeliveryLifecycle === true;
-
-    if (!skipForwardLifecycle) {
+    if (!suppressForwardLifecycle.suppress) {
       await this.maybeTransitionFromTracking({
         deliveryId: input.deliveryId,
         currentStatus: input.deliveryStatus,
@@ -285,7 +313,61 @@ export class TrackingService {
 
     logger.info({ deliveryId: input.deliveryId, normalizedStatus }, "tracking.updated");
 
+    if (input.source === "PROVIDER_WEBHOOK" && point) {
+      const { trackingPublicationService } =
+        await import("./tracking-publication.service.js");
+      const webhookEventId =
+        typeof input.tracking.metadata?.providerWebhookEventId === "string"
+          ? input.tracking.metadata.providerWebhookEventId
+          : null;
+      await trackingPublicationService.publishTrackingUpdate({
+        deliveryId: input.deliveryId,
+        trackingPointId: point.id,
+        providerWebhookEventId: webhookEventId,
+      });
+    }
+
     return point;
+  }
+
+  private async shouldSuppressForwardDeliveryLifecycle(input: {
+    deliveryId: string;
+    deliveryStatus: DeliveryStatus;
+    providerBookingId: string;
+    trackingMetadata?: Record<string, unknown> | null;
+  }): Promise<{ suppress: boolean; preConfirmationObservation: boolean }> {
+    if (input.trackingMetadata?.skipForwardDeliveryLifecycle === true) {
+      return { suppress: true, preConfirmationObservation: false };
+    }
+
+    const delivery =
+      (await this.deliveryRepo.findById(input.deliveryId)) ??
+      ({ status: input.deliveryStatus } as { status: DeliveryStatus });
+    const deliveryStatus = delivery.status;
+
+    if (TERMINAL_DELIVERY_STATUSES.includes(deliveryStatus)) {
+      return { suppress: true, preConfirmationObservation: false };
+    }
+
+    const booking = await this.bookingRepo.findById(input.providerBookingId);
+    const cancellationProcessing =
+      await this.cancellationRepo.findProcessingByDeliveryId(input.deliveryId);
+
+    const preConfirmationObservation = booking
+      ? isShiprocketPreConfirmationObservation({
+          deliveryStatus,
+          bookingStatus: booking.status,
+        })
+      : deliveryStatus === "BOOKING";
+
+    const suppress =
+      preConfirmationObservation ||
+      deliveryStatus === "BOOKING" ||
+      booking?.status === "PENDING_COST" ||
+      booking?.status === "HOLD" ||
+      Boolean(cancellationProcessing);
+
+    return { suppress, preConfirmationObservation };
   }
 
   private async maybeTransitionFromTracking(input: {

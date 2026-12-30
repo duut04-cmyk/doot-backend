@@ -97,27 +97,89 @@ describe("AuthService", () => {
       });
     });
 
-    it("refreshes OTP for an existing unverified user without duplicating the account", async () => {
+    it("rejects duplicate signup for an existing unverified account without overwriting credentials or OTP", async () => {
       await service.signup({
         name: "John Doe",
         email: "john@example.com",
         password: "StrongPassword123!",
       });
       const firstOtp = sentEmails[0].otp;
+      const originalPasswordHash = repository.users[0].passwordHash;
 
-      await service.signup({
-        name: "Jonathan Doe",
-        email: "john@example.com",
-        password: "AnotherStrong123!",
+      await expect(
+        service.signup({
+          name: "Attacker",
+          email: "john@example.com",
+          phoneCountryCode: "+91",
+          phoneNumber: "9999999999",
+          password: "AnotherStrong123!",
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.EMAIL_ALREADY_REGISTERED,
+        statusCode: 409,
       });
 
       expect(repository.users).toHaveLength(1);
-      expect(repository.users[0].name).toBe("Jonathan Doe");
-      expect(repository.otps.filter((otp) => otp.usedAt === null)).toHaveLength(1);
-      expect(sentEmails).toHaveLength(2);
-      expect(sentEmails[1].otp).not.toBe(firstOtp);
+      expect(repository.users[0].name).toBe("John Doe");
+      expect(repository.users[0].passwordHash).toBe(originalPasswordHash);
+      expect(repository.users[0].phoneNumber).toBeNull();
+      expect(sentEmails).toHaveLength(1);
+      expect(repository.otps).toHaveLength(1);
+      expect(repository.otps[0].usedAt).toBeNull();
       expect(await verifyOtpHash(firstOtp, repository.otps[0].otpHash)).toBe(true);
-      expect(repository.otps[0].usedAt).not.toBeNull();
+    });
+
+    it("preserves legitimate recovery for an existing unverified account via resend-otp", async () => {
+      await service.signup({
+        name: "John Doe",
+        email: "john@example.com",
+        password: "StrongPassword123!",
+      });
+      repository.otps[0].createdAt = new Date(
+        Date.now() - (OTP_RESEND_COOLDOWN_SECONDS + 1) * 1000,
+      );
+
+      await service.resendOtp({ email: "john@example.com" });
+      const newestOtp = sentEmails[sentEmails.length - 1]!.otp;
+      await service.verifyOtp({ email: "john@example.com", otp: newestOtp });
+      const login = await service.login({
+        email: "john@example.com",
+        password: "StrongPassword123!",
+      });
+
+      expect(login.data.accessToken).toBeTruthy();
+      await expect(
+        service.login({
+          email: "john@example.com",
+          password: "AttackerPassword123!",
+        }),
+      ).rejects.toMatchObject({ code: ErrorCodes.INVALID_CREDENTIALS });
+    });
+
+    it("handles concurrent signups for the same email safely", async () => {
+      const results = await Promise.allSettled([
+        service.signup({
+          name: "First",
+          email: "race@example.com",
+          password: "FirstPassword123!",
+        }),
+        service.signup({
+          name: "Second",
+          email: "race@example.com",
+          password: "SecondPassword123!",
+        }),
+      ]);
+
+      const fulfilled = results.filter((result) => result.status === "fulfilled");
+      const rejected = results.filter((result) => result.status === "rejected");
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({
+        reason: { code: ErrorCodes.EMAIL_ALREADY_REGISTERED, statusCode: 409 },
+      });
+      expect(repository.users).toHaveLength(1);
+      expect(repository.otps).toHaveLength(1);
+      expect(sentEmails).toHaveLength(1);
     });
 
     it("surfaces email delivery failures without returning the OTP", async () => {
@@ -206,6 +268,24 @@ describe("AuthService", () => {
       }
 
       expect(repository.otps[0].attempts).toBe(MAX_OTP_ATTEMPTS);
+      expect(repository.otps[0].usedAt).not.toBeNull();
+    });
+
+    it("allows only one of concurrent OTP verifications", async () => {
+      const otp = await signupAndCaptureOtp();
+
+      const results = await Promise.allSettled([
+        service.verifyOtp({ email: "john@example.com", otp }),
+        service.verifyOtp({ email: "john@example.com", otp }),
+      ]);
+
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const rejected = results.filter((r) => r.status === "rejected");
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({
+        reason: { code: ErrorCodes.INVALID_VERIFICATION_CODE },
+      });
+      expect(repository.users[0].emailVerified).toBe(true);
       expect(repository.otps[0].usedAt).not.toBeNull();
     });
   });

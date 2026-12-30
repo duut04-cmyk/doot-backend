@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorCodes } from "../src/core/errors/error-codes.js";
 import { CancellationService } from "../src/modules/cancellation/cancellation.service.js";
@@ -502,6 +503,44 @@ describe("CancellationService", () => {
     ).rejects.toMatchObject({
       code: ErrorCodes.CANCELLATION_IN_PROGRESS,
     });
+  });
+
+  it("maps the active-cancellation unique index race to CANCELLATION_IN_PROGRESS", async () => {
+    const seeded = await seedBookedDelivery({
+      deliveryRepo,
+      orchestrationRepo,
+      providerRepo,
+      bookingRepo,
+      customerId,
+    });
+    const createSpy = vi.spyOn(cancellationRepo, "create").mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+        meta: { target: ["deliveryId"] },
+      }),
+    );
+
+    try {
+      await expect(
+        service.cancel({
+          deliveryId: seeded.deliveryId,
+          userId: customerId,
+          role: "CUSTOMER",
+          requestId: "req-cancel-race",
+          reasonCode: "CUSTOMER_CHANGED_MIND",
+          requestHash: "hash-race",
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.CANCELLATION_IN_PROGRESS,
+        statusCode: 409,
+      });
+    } finally {
+      createSpy.mockRestore();
+    }
+
+    expect(cancellationRepo.cancellations).toHaveLength(0);
+    expect(executeMock).not.toHaveBeenCalled();
   });
 
   it("returns cached response for repeated idempotency key", async () => {

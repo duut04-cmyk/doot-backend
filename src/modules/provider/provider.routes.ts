@@ -3,10 +3,7 @@ import { Router } from "express";
 import { authenticate } from "../../core/middleware/authenticate.js";
 import { requireRole } from "../../core/middleware/authorize.js";
 import { validateRequest } from "../../core/validation/index.js";
-import {
-  providerController,
-  type ProviderController,
-} from "./provider.controller.js";
+import { providerController, type ProviderController } from "./provider.controller.js";
 import {
   createProviderSchema,
   createProviderServiceSchema,
@@ -31,11 +28,7 @@ export function createProviderAdminRouter(
 
   router.use(authenticateMiddleware, requireRole("ADMIN"));
 
-  router.post(
-    "/",
-    validateRequest({ body: createProviderSchema }),
-    controller.create,
-  );
+  router.post("/", validateRequest({ body: createProviderSchema }), controller.create);
 
   router.get("/", controller.list);
 

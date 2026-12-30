@@ -28,12 +28,19 @@ export class InMemoryProviderWebhookEventRepository implements IProviderWebhookE
       providerEventKey: input.providerEventKey,
       providerOrderId: input.providerOrderId,
       providerDeliveryId: input.providerDeliveryId,
+      deliveryId: input.deliveryId ?? null,
+      correlationId: input.correlationId ?? null,
       eventDatetime: input.eventDatetime,
       receivedAt: new Date(),
       signatureVerified: input.signatureVerified,
-      processingStatus: "RECEIVED",
-      processedAt: null,
-      processingError: null,
+      processingStatus: input.processingStatus ?? "RECEIVED",
+      processingAttempts:
+        input.processingStatus && input.processingStatus !== "RECEIVED" ? 1 : 0,
+      processedAt:
+        input.processingStatus && input.processingStatus !== "RECEIVED"
+          ? new Date()
+          : null,
+      processingError: input.processingError ?? null,
       payloadHash: input.payloadHash,
       payload: input.payload as ProviderWebhookEventDto["payload"],
       normalizedEvent:

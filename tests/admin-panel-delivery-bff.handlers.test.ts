@@ -87,17 +87,15 @@ describe("admin-panel delivery BFF handlers", () => {
   });
 
   it("preserves backend error status and message without mock fallback", async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        jsonResponse(
-          {
-            success: false,
-            error: { message: "You do not have permission to access this resource." },
-          },
-          403,
-        ),
-      );
+    const fetch = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          success: false,
+          error: { message: "You do not have permission to access this resource." },
+        },
+        403,
+      ),
+    );
     const deps = { fetch, parse: parseBackendJson };
 
     const response = await handleDeliveryDetailGet(VALID_DELIVERY_ID, deps);

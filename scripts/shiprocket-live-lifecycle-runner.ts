@@ -7,7 +7,9 @@
  *     --delivery-reference DOOT-LIVE-TEST-001 \\
  *     --delivery-id <uuid>
  *
- *   # Execute (mutations + live HTTP) requires --confirm-live-host and --confirm-cancel.
+ *   # Full execute (book + inspect + track + cancel) requires host and cancel confirmations.
+ *
+ *   # Book-only execute requires first-live book confirmation and --skip-cancellation.
  */
 /* eslint-disable no-console -- CLI output */
 import { parseArgs } from "node:util";
@@ -17,8 +19,13 @@ import { resolve } from "node:path";
 
 loadDotenv({ path: resolve(process.cwd(), ".env"), override: false });
 
+const { assertControlledFirstLiveApprovedDatabase } =
+  await import("../src/modules/provider/adapters/shiprocket/shiprocket-controlled-first-live-database-guard.js");
+
 const { runShiprocketLiveLifecycle } =
   await import("../src/modules/provider/adapters/shiprocket/shiprocket-live-lifecycle-execute.lib.js");
+const { resolveShiprocketLiveLifecycleRunnerInvocation } =
+  await import("../src/modules/provider/adapters/shiprocket/shiprocket-live-lifecycle-runner.cli.js");
 const { providerConfigResolver } =
   await import("../src/modules/provider/adapters/provider-config-resolver.js");
 const { bookingService } = await import("../src/modules/booking/booking.service.js");
@@ -39,7 +46,11 @@ const { paymentRepository } =
 const { providerRepository } =
   await import("../src/modules/provider/provider.repository.js");
 const { env } = await import("../src/config/env.js");
-const { SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE, SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE } =
+const {
+  SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
+  SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE,
+  SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
+} =
   await import("../src/modules/provider/adapters/shiprocket/shiprocket-live-lifecycle.guards.js");
 
 async function main(): Promise<void> {
@@ -49,6 +60,8 @@ async function main(): Promise<void> {
       execute: { type: "boolean", default: false },
       "confirm-live-host": { type: "string" },
       "confirm-cancel": { type: "string" },
+      "confirm-first-live-book": { type: "string" },
+      "skip-cancellation": { type: "boolean", default: false },
       "delivery-reference": { type: "string" },
       "delivery-id": { type: "string" },
       "run-id": { type: "string" },
@@ -63,25 +76,24 @@ async function main(): Promise<void> {
 Options:
   --dry-run (default true unless --execute)
   --execute
-  --confirm-live-host ${SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE} (required for --execute only)
-  --confirm-cancel ${SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE} (required for cancel phase on --execute)
+  --confirm-live-host ${SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE} (required for --execute)
+  --confirm-cancel ${SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE} (required when --execute and cancel phase runs)
+  --confirm-first-live-book ${SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE} (required with --skip-cancellation on --execute)
+  --skip-cancellation (book, order show, and tracking only; does not cancel)
   --delivery-reference <unique reference on delivery row>
   --delivery-id <uuid> (required)
-  --run-id <optional unique artifact directory name>`);
+  --run-id <optional unique artifact directory name>
+
+Requires CONTROLLED_FIRST_LIVE_APPROVED_DATABASE_ID (see verify:controlled-first-live-database-identity).`);
     process.exit(0);
   }
 
-  const dryRun = values.execute ? false : (values["dry-run"] ?? true);
-  const runId = values["run-id"]?.trim() || `live-${randomUUID()}`;
-  const deliveryId = values["delivery-id"]?.trim();
-  const deliveryReference = values["delivery-reference"]?.trim();
+  assertControlledFirstLiveApprovedDatabase();
 
-  if (!deliveryId) {
-    throw new Error("--delivery-id is required.");
-  }
-  if (!deliveryReference) {
-    throw new Error("--delivery-reference is required.");
-  }
+  const invocation = resolveShiprocketLiveLifecycleRunnerInvocation(
+    values,
+    `live-${randomUUID()}`,
+  );
 
   const runtime = await providerConfigResolver.resolveByCode("SHIPROCKET");
 
@@ -98,12 +110,11 @@ Options:
       providerRepo: providerRepository,
     },
     {
-      dryRun,
-      runId,
-      deliveryId,
-      deliveryReference,
-      confirmLiveHost: values["confirm-live-host"],
-      confirmCancel: values["confirm-cancel"],
+      ...invocation,
+      confirmLiveHost: invocation.confirmLiveHost,
+      confirmCancel: invocation.confirmCancel,
+      confirmFirstLiveBook: invocation.confirmFirstLiveBook,
+      skipCancellation: invocation.skipCancellation,
       shiprocketEnabled: env.SHIPROCKET_ENABLED,
       shiprocketBookingEnabled: env.SHIPROCKET_BOOKING_ENABLED,
       pickupLocation: env.SHIPROCKET_PICKUP_LOCATION,
@@ -120,9 +131,12 @@ Options:
     JSON.stringify(
       {
         ...result,
-        note: dryRun
+        skipCancellation: invocation.skipCancellation,
+        note: invocation.dryRun
           ? "No live Shiprocket HTTP calls were made in dry-run."
-          : "Live execute completed or stopped with recorded artifacts.",
+          : invocation.skipCancellation
+            ? "Live book-only execute completed or stopped with recorded artifacts. Cancellation was not attempted."
+            : "Live execute completed or stopped with recorded artifacts.",
       },
       null,
       2,

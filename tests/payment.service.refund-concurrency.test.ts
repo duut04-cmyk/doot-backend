@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorCodes } from "../src/core/errors/error-codes.js";
 import type { PaymentGateway } from "../src/modules/payment/gateways/payment-gateway.interface.js";
+import { RefundGatewayRejectionError } from "../src/modules/payment/gateways/refund-gateway-outcome.js";
 import { PaymentService } from "../src/modules/payment/payment.service.js";
 import { InMemoryDeliveryRepository } from "./helpers/in-memory-delivery-repository.js";
 import { InMemoryOrchestrationRepository } from "./helpers/in-memory-orchestration-repository.js";
@@ -189,19 +190,48 @@ describe("PaymentService refund reservation concurrency", () => {
     expect(paymentRepo.refunds.size).toBe(1);
   });
 
-  it("marks refund failed and releases reservation when gateway throws", async () => {
+  it("keeps refund pending and holds reservation when gateway error is ambiguous", async () => {
     gatewayMocks.createRefund.mockRejectedValue(new Error("gateway down"));
+
+    const refund = await service.requestRefund({
+      paymentId,
+      amount: 25,
+      idempotencyKey: "fail-key",
+    });
+
+    expect(refund.status).toBe("PENDING");
+    expect(refund.failureCode).toBe("GATEWAY_OUTCOME_UNKNOWN");
+    expect(refund.failureMessage).toBe("gateway down");
+    // Capacity must stay reserved: the gateway may have executed the refund.
+    expect(await paymentRepo.sumActiveRefundAmounts(paymentId)).toBe(25);
+
+    await expect(
+      service.requestRefund({
+        paymentId,
+        amount: 80,
+        idempotencyKey: "other-key",
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.REFUND_EXCEEDS_PAID });
+  });
+
+  it("marks refund failed and releases reservation on a definitive gateway rejection", async () => {
+    gatewayMocks.createRefund.mockRejectedValue(
+      new RefundGatewayRejectionError("refund rejected by gateway", {
+        gatewayCode: "REFUND_NOT_ALLOWED",
+      }),
+    );
 
     await expect(
       service.requestRefund({
         paymentId,
         amount: 25,
-        idempotencyKey: "fail-key",
+        idempotencyKey: "rejected-key",
       }),
     ).rejects.toMatchObject({ code: ErrorCodes.PAYMENT_GATEWAY_ERROR });
 
-    const refund = await paymentRepo.findRefundByIdempotencyKey("fail-key");
+    const refund = await paymentRepo.findRefundByIdempotencyKey("rejected-key");
     expect(refund?.status).toBe("FAILED");
+    expect(refund?.failureCode).toBe("REFUND_NOT_ALLOWED");
     expect(await paymentRepo.sumActiveRefundAmounts(paymentId)).toBe(0);
   });
 

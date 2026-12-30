@@ -13,6 +13,10 @@ import {
   extractCashfreeApiError,
 } from "./cashfree/cashfree-api-errors.js";
 import { formatCashfreeCustomerPhone } from "../gateway-customer-phone.js";
+import {
+  RefundGatewayAmbiguousError,
+  RefundGatewayRejectionError,
+} from "./refund-gateway-outcome.js";
 import type { PaymentGateway } from "./payment-gateway.interface.js";
 import type {
   GatewayCreateOrderInput,
@@ -24,6 +28,25 @@ import type {
 } from "./payment-gateway.types.js";
 
 type FetchFn = typeof fetch;
+
+/**
+ * Refunds mutate money, so a hung request must not hang the caller forever.
+ * On timeout the outcome is unknown and is surfaced as an ambiguous error.
+ */
+const REFUND_HTTP_TIMEOUT_MS = 20_000;
+
+/** Duplicate refund id — the first request may have succeeded; do not assume failure. */
+const CASHFREE_DUPLICATE_REFUND_STATUS = 409;
+
+function isAmbiguousHttpStatus(status: number): boolean {
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status === CASHFREE_DUPLICATE_REFUND_STATUS ||
+    status >= 500
+  );
+}
 
 type CashfreeCreateOrderResponse = {
   order_id?: string;
@@ -308,17 +331,57 @@ export class CashfreePaymentGateway implements PaymentGateway {
     const requestUrl = this.pgUrl(
       `/orders/${encodeURIComponent(input.gatewayOrderId)}/refunds`,
     );
-    const response = await this.fetchImpl(requestUrl, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(body),
-    });
+    let response: Response;
+    try {
+      response = await this.fetchImpl(requestUrl, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REFUND_HTTP_TIMEOUT_MS),
+      });
+    } catch (error) {
+      // Network failure / timeout: the gateway may still have created the refund.
+      logger.error(
+        {
+          gateway: "CASHFREE",
+          operation: "create_refund",
+          orderId: input.gatewayOrderId,
+          refundId: input.merchantRefundId,
+          err: error instanceof Error ? error.message : "unknown",
+        },
+        "cashfree_create_refund_transport_failed",
+      );
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund request outcome is unknown (transport failure).",
+        { cause: error },
+      );
+    }
 
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      logger.error(
+        {
+          gateway: "CASHFREE",
+          operation: "create_refund",
+          httpStatus: response.status,
+          orderId: input.gatewayOrderId,
+          refundId: input.merchantRefundId,
+          err: error instanceof Error ? error.message : "unknown",
+        },
+        "cashfree_create_refund_body_read_failed",
+      );
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund response body could not be read.",
+        { cause: error },
+      );
+    }
+
     let parsed: unknown;
     try {
       parsed = JSON.parse(text) as unknown;
-    } catch {
+    } catch (error) {
       logger.error(
         {
           gateway: "CASHFREE",
@@ -330,10 +393,10 @@ export class CashfreePaymentGateway implements PaymentGateway {
         },
         "cashfree_create_refund_invalid_json",
       );
-      throw new AppError("Cashfree refund creation returned invalid JSON.", {
-        statusCode: 502,
-        code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
-      });
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund creation returned an unparseable response.",
+        { cause: error },
+      );
     }
 
     const cashfreeError = extractCashfreeApiError(parsed);
@@ -350,9 +413,14 @@ export class CashfreePaymentGateway implements PaymentGateway {
         },
         "cashfree_create_refund_failed",
       );
-      throw new AppError(buildSafeCashfreeClientMessage(cashfreeError), {
-        statusCode: 502,
-        code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
+      const message = buildSafeCashfreeClientMessage(cashfreeError);
+      if (isAmbiguousHttpStatus(response.status)) {
+        throw new RefundGatewayAmbiguousError(message, {
+          gatewayCode: cashfreeError.code ?? null,
+        });
+      }
+      throw new RefundGatewayRejectionError(message, {
+        gatewayCode: cashfreeError.code ?? null,
       });
     }
 
@@ -372,27 +440,67 @@ export class CashfreePaymentGateway implements PaymentGateway {
     const requestUrl = this.pgUrl(
       `/orders/${encodeURIComponent(input.gatewayOrderId)}/refunds/${encodeURIComponent(input.gatewayRefundId)}`,
     );
-    const response = await this.fetchImpl(requestUrl, {
-      method: "GET",
-      headers: this.headers(),
-    });
-
-    const text = await response.text();
-    if (!response.ok) {
-      throw new AppError("Cashfree refund status query failed.", {
-        statusCode: 502,
-        code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
+    let response: Response;
+    try {
+      response = await this.fetchImpl(requestUrl, {
+        method: "GET",
+        headers: this.headers(),
+        signal: AbortSignal.timeout(REFUND_HTTP_TIMEOUT_MS),
       });
+    } catch (error) {
+      logger.error(
+        {
+          gateway: "CASHFREE",
+          operation: "get_refund_status",
+          orderId: input.gatewayOrderId,
+          refundId: input.gatewayRefundId,
+          err: error instanceof Error ? error.message : "unknown",
+        },
+        "cashfree_refund_status_transport_failed",
+      );
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund status query outcome is unknown (transport failure).",
+        { cause: error },
+      );
+    }
+
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund status response body could not be read.",
+        { cause: error },
+      );
+    }
+
+    // Any non-2xx (including 404 for a just-created refund) is treated as
+    // "still unknown": reconciliation must not release capacity on a guess.
+    if (!response.ok) {
+      logger.error(
+        {
+          gateway: "CASHFREE",
+          operation: "get_refund_status",
+          httpStatus: response.status,
+          orderId: input.gatewayOrderId,
+          refundId: input.gatewayRefundId,
+          responseBodyPreview: text.slice(0, 500),
+        },
+        "cashfree_refund_status_query_failed",
+      );
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund status query failed; outcome remains unknown.",
+      );
     }
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(text) as unknown;
-    } catch {
-      throw new AppError("Cashfree refund status returned invalid JSON.", {
-        statusCode: 502,
-        code: ErrorCodes.PAYMENT_GATEWAY_ERROR,
-      });
+    } catch (error) {
+      throw new RefundGatewayAmbiguousError(
+        "Cashfree refund status returned an unparseable response.",
+        { cause: error },
+      );
     }
 
     return mapCashfreeRefundEntity(parsed, input.gatewayRefundId);

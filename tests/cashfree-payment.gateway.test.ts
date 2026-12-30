@@ -22,6 +22,10 @@ vi.mock("../src/config/env.js", () => ({
 
 import * as envModule from "../src/config/env.js";
 import { CashfreePaymentGateway } from "../src/modules/payment/gateways/cashfree-payment.gateway.js";
+import {
+  RefundGatewayAmbiguousError,
+  RefundGatewayRejectionError,
+} from "../src/modules/payment/gateways/refund-gateway-outcome.js";
 
 describe("CashfreePaymentGateway", () => {
   afterEach(() => {
@@ -187,5 +191,77 @@ describe("CashfreePaymentGateway", () => {
       gatewayRefundId: "merchantRefundAbc",
     });
     expect(result.status).toBe("SUCCESS");
+  });
+
+  it("classifies refund 4xx rejection as a definitive failure", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ code: "refund_not_allowed", message: "Refund not allowed" }),
+          { status: 400 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = new CashfreePaymentGateway(fetchMock as typeof fetch);
+
+    await expect(
+      gateway.createRefund({
+        paymentId: randomUUID(),
+        gatewayOrderId: "DOOT-1",
+        amount: 40,
+        currency: "INR",
+        merchantRefundId: "merchantRefundAbc",
+        idempotencyKey: "idem-r-1",
+      }),
+    ).rejects.toBeInstanceOf(RefundGatewayRejectionError);
+  });
+
+  it.each([
+    ["500 server error", () => new Response("oops", { status: 500 })],
+    ["409 duplicate refund id", () => new Response("{}", { status: 409 })],
+    ["429 rate limit", () => new Response("{}", { status: 429 })],
+    ["invalid JSON on 200", () => new Response("not-json", { status: 200 })],
+    [
+      "network failure",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+    [
+      "timeout",
+      () => {
+        const error = new Error("The operation was aborted due to timeout");
+        error.name = "TimeoutError";
+        throw error;
+      },
+    ],
+  ])("classifies refund %s as ambiguous", async (_label, makeResponse) => {
+    const fetchMock = vi.fn(async () => makeResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = new CashfreePaymentGateway(fetchMock as typeof fetch);
+
+    await expect(
+      gateway.createRefund({
+        paymentId: randomUUID(),
+        gatewayOrderId: "DOOT-1",
+        amount: 40,
+        currency: "INR",
+        merchantRefundId: "merchantRefundAbc",
+        idempotencyKey: "idem-r-1",
+      }),
+    ).rejects.toBeInstanceOf(RefundGatewayAmbiguousError);
+  });
+
+  it("classifies refund status query failures as ambiguous", async () => {
+    const fetchMock = vi.fn(async () => new Response("oops", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = new CashfreePaymentGateway(fetchMock as typeof fetch);
+
+    await expect(
+      gateway.getRefundStatus({
+        gatewayOrderId: "DOOT-1",
+        gatewayRefundId: "merchantRefundAbc",
+      }),
+    ).rejects.toBeInstanceOf(RefundGatewayAmbiguousError);
   });
 });

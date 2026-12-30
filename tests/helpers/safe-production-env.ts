@@ -6,7 +6,7 @@ export const baseSafeProductionEnv = {
   CASHFREE_ENABLED: "true",
   CASHFREE_CLIENT_ID: "cf-client-id",
   CASHFREE_CLIENT_SECRET: "cf-client-secret",
-  CASHFREE_ENVIRONMENT: "sandbox",
+  CASHFREE_ENVIRONMENT: "production",
   SMS_PROVIDER: "twilio",
   TWILIO_ACCOUNT_SID: "ACtest123456789",
   TWILIO_AUTH_TOKEN: "twilio-auth-token",

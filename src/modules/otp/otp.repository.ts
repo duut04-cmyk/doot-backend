@@ -14,9 +14,7 @@ export type DeliveryOtpDto = {
   updatedAt: Date;
 };
 
-export type OtpDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+export type OtpDbClient = Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 function mapRow(row: {
   id: string;
@@ -35,10 +33,7 @@ function mapRow(row: {
 
 export interface IOtpRepository {
   listByDeliveryId(deliveryId: string): Promise<DeliveryOtpDto[]>;
-  findActive(
-    deliveryId: string,
-    type: DeliveryOtpType,
-  ): Promise<DeliveryOtpDto | null>;
+  findActive(deliveryId: string, type: DeliveryOtpType): Promise<DeliveryOtpDto | null>;
   create(
     input: {
       deliveryId: string;
@@ -92,10 +87,7 @@ export class PrismaOtpRepository implements IOtpRepository {
     return mapRow(row);
   }
 
-  async incrementAttempts(
-    id: string,
-    client?: OtpDbClient,
-  ): Promise<DeliveryOtpDto> {
+  async incrementAttempts(id: string, client?: OtpDbClient): Promise<DeliveryOtpDto> {
     const row = await this.db(client).deliveryOtp.update({
       where: { id },
       data: { attempts: { increment: 1 } },
@@ -117,10 +109,7 @@ export class PrismaOtpRepository implements IOtpRepository {
     return row ? mapRow(row) : null;
   }
 
-  async invalidateActive(
-    deliveryId: string,
-    type: DeliveryOtpType,
-  ): Promise<void> {
+  async invalidateActive(deliveryId: string, type: DeliveryOtpType): Promise<void> {
     await getPrismaClient().deliveryOtp.updateMany({
       where: { deliveryId, type, consumedAt: null },
       data: { consumedAt: new Date() },

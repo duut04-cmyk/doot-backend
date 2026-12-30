@@ -50,27 +50,39 @@ export class InMemoryProviderRepository implements IProviderRepository {
             minWeightKg:
               provider.packageLimits.minWeightKg == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.minWeightKg.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.minWeightKg.toString(),
+                  ),
             maxWeightKg:
               provider.packageLimits.maxWeightKg == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.maxWeightKg.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.maxWeightKg.toString(),
+                  ),
             maxLengthCm:
               provider.packageLimits.maxLengthCm == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.maxLengthCm.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.maxLengthCm.toString(),
+                  ),
             maxWidthCm:
               provider.packageLimits.maxWidthCm == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.maxWidthCm.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.maxWidthCm.toString(),
+                  ),
             maxHeightCm:
               provider.packageLimits.maxHeightCm == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.maxHeightCm.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.maxHeightCm.toString(),
+                  ),
             maxVolumeCm3:
               provider.packageLimits.maxVolumeCm3 == null
                 ? null
-                : new PrismaNamespace.Decimal(provider.packageLimits.maxVolumeCm3.toString()),
+                : new PrismaNamespace.Decimal(
+                    provider.packageLimits.maxVolumeCm3.toString(),
+                  ),
           }
         : null,
       credentials: provider.credentials.map((item) => ({ ...item })),
@@ -414,9 +426,7 @@ export class InMemoryProviderRepository implements IProviderRepository {
       maxLengthCm: toDecimal(
         data.maxLengthCm == null ? null : Number(data.maxLengthCm),
       ),
-      maxWidthCm: toDecimal(
-        data.maxWidthCm == null ? null : Number(data.maxWidthCm),
-      ),
+      maxWidthCm: toDecimal(data.maxWidthCm == null ? null : Number(data.maxWidthCm)),
       maxHeightCm: toDecimal(
         data.maxHeightCm == null ? null : Number(data.maxHeightCm),
       ),

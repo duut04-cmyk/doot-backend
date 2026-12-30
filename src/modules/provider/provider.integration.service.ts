@@ -89,13 +89,10 @@ export class ProviderIntegrationService {
     });
 
     if (!isQuoteProbeAdapter(resolved.adapter)) {
-      throw new AppError(
-        "Provider adapter does not support quote probing.",
-        {
-          statusCode: 422,
-          code: ErrorCodes.PROVIDER_UNSUPPORTED_OPERATION,
-        },
-      );
+      throw new AppError("Provider adapter does not support quote probing.", {
+        statusCode: 422,
+        code: ErrorCodes.PROVIDER_UNSUPPORTED_OPERATION,
+      });
     }
 
     try {

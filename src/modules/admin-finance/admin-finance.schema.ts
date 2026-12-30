@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AdminFinanceReportingScope } from "./admin-finance.operator-test-scope.js";
 import {
   DEFAULT_FINANCE_LIST_LIMIT,
   DEFAULT_FINANCE_LIST_PAGE,
@@ -10,6 +11,11 @@ import {
 } from "./admin-finance.constants.js";
 
 const MS_PER_DAY = 86_400_000;
+
+export const includeTestTransactionsQueryField = z
+  .preprocess((val) => val === true || val === "true", z.boolean())
+  .optional()
+  .default(false);
 
 const paymentStatuses = [
   "CREATED",
@@ -35,6 +41,7 @@ export const financeRangeQuerySchema = z
   .object({
     from: z.string().datetime({ offset: true }),
     to: z.string().datetime({ offset: true }),
+    includeTestTransactions: includeTestTransactionsQueryField,
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -75,6 +82,7 @@ export const listPaymentsQuerySchema = z
     paidFrom: z.string().datetime({ offset: true }).optional(),
     paidTo: z.string().datetime({ offset: true }).optional(),
     search: z.string().trim().min(1).max(128).optional(),
+    includeTestTransactions: includeTestTransactionsQueryField,
   })
   .superRefine((data, ctx) => {
     if (data.paidFrom && data.paidTo) {
@@ -109,6 +117,7 @@ export const listRefundsQuerySchema = z
     requestedTo: z.string().datetime({ offset: true }).optional(),
     activityFrom: z.string().datetime({ offset: true }).optional(),
     activityTo: z.string().datetime({ offset: true }).optional(),
+    includeTestTransactions: includeTestTransactionsQueryField,
   })
   .superRefine((data, ctx) => {
     const hasLegacyPeriod =
@@ -194,6 +203,7 @@ export const financeReconciliationQuerySchema = z
       .positive()
       .max(MAX_RECONCILIATION_ISSUES)
       .default(DEFAULT_RECONCILIATION_ISSUES),
+    includeTestTransactions: includeTestTransactionsQueryField,
   })
   .superRefine((data, ctx) => {
     if (data.from && data.to) {
@@ -230,6 +240,14 @@ export function parseFinanceRange(query: FinanceRangeQuery): FinanceWindow {
   return {
     from: new Date(query.from),
     toExclusive: new Date(query.to),
+  };
+}
+
+export function parseFinanceReportingScope(query: {
+  includeTestTransactions?: boolean;
+}): AdminFinanceReportingScope {
+  return {
+    includeTestTransactions: query.includeTestTransactions ?? false,
   };
 }
 

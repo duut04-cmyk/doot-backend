@@ -4,12 +4,8 @@ import type { DeliveryDetailDto } from "../delivery/delivery.types.js";
 import { decimalToNumber } from "../delivery/delivery.types.js";
 import type { ProviderWithRelations } from "../provider/provider.repository.js";
 import { isOrchestrationEligible } from "../provider/provider.readiness.js";
-import {
-  providerAdapterRegistry,
-} from "../provider/adapters/provider-adapter-registry.js";
-import {
-  operationRequiresCapability,
-} from "../provider/adapters/provider-adapter.capabilities.js";
+import { providerAdapterRegistry } from "../provider/adapters/provider-adapter-registry.js";
+import { operationRequiresCapability } from "../provider/adapters/provider-adapter.capabilities.js";
 import type { AdapterOperation } from "../provider/adapters/provider-adapter.types.js";
 import {
   EXCLUSION_REASONS,
@@ -162,9 +158,10 @@ export function evaluatePreAdapterCompatibility(
   return { compatible: compatibility, exclusionReasons };
 }
 
-export function resolvePrimaryService(
-  provider: ProviderWithRelations,
-): { serviceId: string | null; serviceCode: string | null } {
+export function resolvePrimaryService(provider: ProviderWithRelations): {
+  serviceId: string | null;
+  serviceCode: string | null;
+} {
   const enabled = provider.services
     .filter((service) => service.enabled)
     .sort((a, b) => a.priority - b.priority);

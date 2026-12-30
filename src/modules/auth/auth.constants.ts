@@ -22,3 +22,6 @@ export const DEFAULT_REFRESH_TOKEN_EXPIRES_IN_DAYS = 30;
 export const DEFAULT_PASSWORD_RESET_VERIFICATION_TOKEN_EXPIRY_SECONDS = 600;
 
 export const ACCESS_TOKEN_TYPE = "access" as const;
+
+/** Short-lived consumed-token coordination marker retention. */
+export const REFRESH_ROTATION_TTL_MS = 60_000;

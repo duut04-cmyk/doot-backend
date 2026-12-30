@@ -1,6 +1,11 @@
-import type { Prisma, ProviderBookingStatus } from "@prisma/client";
+import type {
+  Prisma,
+  ProviderBookingStatus,
+  ProviderCostAbsorptionDecision,
+} from "@prisma/client";
 import { Prisma as PrismaNamespace } from "@prisma/client";
 import { getPrismaClient } from "../../config/database.js";
+import type { ProviderCostAuditEntry } from "./booking.provider-cost.js";
 import type {
   BookingConfirmResponsePayload,
   ProviderBookingDto,
@@ -15,7 +20,18 @@ function toDecimal(value: number | null): PrismaNamespace.Decimal | null {
   return new PrismaNamespace.Decimal(value);
 }
 
-function mapBooking(row: {
+function fromDecimal(value: PrismaNamespace.Decimal | null): number | null {
+  return value == null ? null : Number(value.toString());
+}
+
+function mapAudit(value: unknown): ProviderCostAuditEntry[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  return value as ProviderCostAuditEntry[];
+}
+
+export function mapBooking(row: {
   id: string;
   deliveryId: string;
   attemptNumber: number;
@@ -42,6 +58,15 @@ function mapBooking(row: {
   requestId: string | null;
   bookedAt: Date | null;
   failedAt: Date | null;
+  absorptionDecision?: ProviderCostAbsorptionDecision | null;
+  providerCostVariance?: PrismaNamespace.Decimal | null;
+  absorbedAmount?: PrismaNamespace.Decimal | null;
+  providerCostSource?: string | null;
+  providerCostVerifiedAt?: Date | null;
+  statementDebitAmount?: PrismaNamespace.Decimal | null;
+  statementCreditAmount?: PrismaNamespace.Decimal | null;
+  holdReason?: string | null;
+  providerCostAudit?: unknown;
   createdAt: Date;
   updatedAt: Date;
 }): ProviderBookingDto {
@@ -60,9 +85,9 @@ function mapBooking(row: {
     providerOrderId: row.providerOrderId,
     providerReference: row.providerReference,
     providerStatus: row.providerStatus,
-    quotedAmount: row.quotedAmount == null ? null : Number(row.quotedAmount.toString()),
+    quotedAmount: fromDecimal(row.quotedAmount),
     quotedCurrency: row.quotedCurrency,
-    bookedAmount: row.bookedAmount == null ? null : Number(row.bookedAmount.toString()),
+    bookedAmount: fromDecimal(row.bookedAmount),
     bookedCurrency: row.bookedCurrency,
     providerQuoteId: row.providerQuoteId,
     quoteSnapshot: row.quoteSnapshot as QuoteSnapshot,
@@ -72,6 +97,15 @@ function mapBooking(row: {
     requestId: row.requestId,
     bookedAt: row.bookedAt,
     failedAt: row.failedAt,
+    absorptionDecision: row.absorptionDecision ?? null,
+    providerCostVariance: fromDecimal(row.providerCostVariance ?? null),
+    absorbedAmount: fromDecimal(row.absorbedAmount ?? null),
+    providerCostSource: row.providerCostSource ?? null,
+    providerCostVerifiedAt: row.providerCostVerifiedAt ?? null,
+    statementDebitAmount: fromDecimal(row.statementDebitAmount ?? null),
+    statementCreditAmount: fromDecimal(row.statementCreditAmount ?? null),
+    holdReason: row.holdReason ?? null,
+    providerCostAudit: mapAudit(row.providerCostAudit),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -85,6 +119,34 @@ export type BookingConfirmIdempotencyRecord = {
   responsePayload: BookingConfirmResponsePayload;
 };
 
+export type FinalizeBookingInput = {
+  bookingId: string;
+  status: ProviderBookingStatus;
+  providerOrderId?: string | null;
+  providerReference?: string | null;
+  providerStatus?: string | null;
+  bookedAmount?: number | null;
+  bookedCurrency?: string | null;
+  quotedAmount?: number | null;
+  quotedCurrency?: string | null;
+  providerQuoteId?: string | null;
+  quoteSnapshot?: QuoteSnapshot;
+  unknownOutcome?: boolean;
+  failureCode?: string | null;
+  failureMessage?: string | null;
+  bookedAt?: Date | null;
+  failedAt?: Date | null;
+  absorptionDecision?: ProviderCostAbsorptionDecision | null;
+  providerCostVariance?: number | null;
+  absorbedAmount?: number | null;
+  providerCostSource?: string | null;
+  providerCostVerifiedAt?: Date | null;
+  statementDebitAmount?: number | null;
+  statementCreditAmount?: number | null;
+  holdReason?: string | null;
+  providerCostAudit?: ProviderCostAuditEntry[] | null;
+};
+
 export interface IBookingRepository {
   withTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   getNextAttemptNumber(deliveryId: string): Promise<number>;
@@ -95,6 +157,10 @@ export interface IBookingRepository {
   findByOrchestrationRequestId(
     orchestrationRequestId: string,
   ): Promise<ProviderBookingDto | null>;
+  listByAbsorptionDecision(
+    decision: ProviderCostAbsorptionDecision,
+    limit?: number,
+  ): Promise<ProviderBookingDto[]>;
   createBookingAttempt(
     input: {
       deliveryId: string;
@@ -115,24 +181,7 @@ export interface IBookingRepository {
     client?: BookingDbClient,
   ): Promise<ProviderBookingDto>;
   finalizeBooking(
-    input: {
-      bookingId: string;
-      status: ProviderBookingStatus;
-      providerOrderId?: string | null;
-      providerReference?: string | null;
-      providerStatus?: string | null;
-      bookedAmount?: number | null;
-      bookedCurrency?: string | null;
-      quotedAmount?: number | null;
-      quotedCurrency?: string | null;
-      providerQuoteId?: string | null;
-      quoteSnapshot?: QuoteSnapshot;
-      unknownOutcome?: boolean;
-      failureCode?: string | null;
-      failureMessage?: string | null;
-      bookedAt?: Date | null;
-      failedAt?: Date | null;
-    },
+    input: FinalizeBookingInput,
     client?: BookingDbClient,
   ): Promise<ProviderBookingDto>;
   findConfirmIdempotency(
@@ -150,6 +199,13 @@ export interface IBookingRepository {
     client?: BookingDbClient,
   ): Promise<void>;
 }
+
+const ACTIVE_BOOKING_STATUSES: ProviderBookingStatus[] = [
+  "PENDING",
+  "BOOKING",
+  "PENDING_COST",
+  "HOLD",
+];
 
 export class PrismaBookingRepository implements IBookingRepository {
   private db(client?: BookingDbClient) {
@@ -173,7 +229,7 @@ export class PrismaBookingRepository implements IBookingRepository {
     const row = await getPrismaClient().providerBooking.findFirst({
       where: {
         deliveryId,
-        status: { in: ["PENDING", "BOOKING"] },
+        status: { in: ACTIVE_BOOKING_STATUSES },
       },
       orderBy: { attemptNumber: "desc" },
     });
@@ -213,6 +269,18 @@ export class PrismaBookingRepository implements IBookingRepository {
       orderBy: { createdAt: "desc" },
     });
     return row ? mapBooking(row) : null;
+  }
+
+  async listByAbsorptionDecision(
+    decision: ProviderCostAbsorptionDecision,
+    limit = 50,
+  ): Promise<ProviderBookingDto[]> {
+    const rows = await getPrismaClient().providerBooking.findMany({
+      where: { absorptionDecision: decision },
+      orderBy: { updatedAt: "desc" },
+      take: limit,
+    });
+    return rows.map(mapBooking);
   }
 
   async createBookingAttempt(
@@ -257,24 +325,7 @@ export class PrismaBookingRepository implements IBookingRepository {
   }
 
   async finalizeBooking(
-    input: {
-      bookingId: string;
-      status: ProviderBookingStatus;
-      providerOrderId?: string | null;
-      providerReference?: string | null;
-      providerStatus?: string | null;
-      bookedAmount?: number | null;
-      bookedCurrency?: string | null;
-      quotedAmount?: number | null;
-      quotedCurrency?: string | null;
-      providerQuoteId?: string | null;
-      quoteSnapshot?: QuoteSnapshot;
-      unknownOutcome?: boolean;
-      failureCode?: string | null;
-      failureMessage?: string | null;
-      bookedAt?: Date | null;
-      failedAt?: Date | null;
-    },
+    input: FinalizeBookingInput,
     client?: BookingDbClient,
   ): Promise<ProviderBookingDto> {
     const row = await this.db(client).providerBooking.update({
@@ -298,6 +349,29 @@ export class PrismaBookingRepository implements IBookingRepository {
         failureMessage: input.failureMessage,
         bookedAt: input.bookedAt,
         failedAt: input.failedAt,
+        absorptionDecision: input.absorptionDecision,
+        providerCostVariance:
+          input.providerCostVariance !== undefined
+            ? toDecimal(input.providerCostVariance)
+            : undefined,
+        absorbedAmount:
+          input.absorbedAmount !== undefined
+            ? toDecimal(input.absorbedAmount)
+            : undefined,
+        providerCostSource: input.providerCostSource,
+        providerCostVerifiedAt: input.providerCostVerifiedAt,
+        statementDebitAmount:
+          input.statementDebitAmount !== undefined
+            ? toDecimal(input.statementDebitAmount)
+            : undefined,
+        statementCreditAmount:
+          input.statementCreditAmount !== undefined
+            ? toDecimal(input.statementCreditAmount)
+            : undefined,
+        holdReason: input.holdReason,
+        providerCostAudit: input.providerCostAudit
+          ? (input.providerCostAudit as unknown as Prisma.InputJsonValue)
+          : undefined,
       },
     });
     return mapBooking(row);

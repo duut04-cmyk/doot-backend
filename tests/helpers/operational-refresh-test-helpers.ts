@@ -6,6 +6,7 @@ import { ProviderAdapterExecutor } from "../../src/modules/provider/adapters/pro
 import { TrackingService } from "../../src/modules/tracking/tracking.service.js";
 import type { InMemoryBookingRepository } from "./in-memory-booking-repository.js";
 import type { InMemoryDeliveryRepository } from "./in-memory-delivery-repository.js";
+import { InMemoryCancellationRepository } from "./in-memory-cancellation-repository.js";
 import { InMemoryDriverRepository } from "./in-memory-driver-repository.js";
 import { InMemoryTrackingRepository } from "./in-memory-tracking-repository.js";
 
@@ -41,11 +42,14 @@ export function createOperationalServices(input: {
     lifecycle,
     stubOperationalRefresh as unknown as OperationalRefreshService,
   );
+  const cancellationRepo = new InMemoryCancellationRepository();
   const trackingService = new TrackingService(
     input.deliveryRepo,
     trackingRepo,
     lifecycle,
     stubOperationalRefresh as unknown as OperationalRefreshService,
+    input.bookingRepo,
+    cancellationRepo,
   );
 
   const operationalRefresh = new OperationalRefreshService(
@@ -67,6 +71,8 @@ export function createOperationalServices(input: {
     trackingRepo,
     lifecycle,
     operationalRefresh,
+    input.bookingRepo,
+    cancellationRepo,
   );
 
   return {

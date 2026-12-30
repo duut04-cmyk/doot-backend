@@ -1,0 +1,349 @@
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - release/waitlist-2027
+      - workspace-waitlist-integration-2027
+      - waitlist-integration-2027
+  pull_request:
+    branches:
+      - release/waitlist-2027
+  workflow_dispatch:
+    inputs:
+      admin_panel_sha:
+        description: "Immutable 40-char Admin Panel release commit SHA from the approved coordinated release manifest"
+        required: false
+        type: string
+      customer_platform_sha:
+        description: "Immutable 40-char Customer Platform release commit SHA from the approved coordinated release manifest"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration-manifest:
+    name: Static migration manifest and checksum verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: "0"
+    steps:
+      - name: Check out backend repository
+        uses: actions/checkout@v4
+        with:
+          path: backend
+          persist-credentials: false
+
+      - name: Verify 38-migration manifest and SHA-256 checksums
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, sys
+
+          expected = {
+              "20260914043255_init_auth": "4f1da7185ab3763b0210cfa0c18d1cdeec13476f3091f2316d7ea15c75f62fc2",
+              "20260914113000_add_user_roles": "ef2a70a33b05e9fd62e34476237af8355b572e48e73f3dd8a5b37de4a284ef24",
+              "20260914120000_add_delivery_foundation": "38ad217d06aeaf1951ffdfc31fd0e532c9cb72e815cd6cddae07c5b8d70f907d",
+              "20260914140000_add_provider_registry": "12d91a5ec5bd9962a5340d5dae26c28624e87aab0264bad310eea83c32719d04",
+              "20260914160000_add_provider_webhook_events": "1d9e572fac394b12b3926bdf210b4eff5a287ac5a03006bdf27b8c13f7179282",
+              "20260914190000_add_orchestration_models": "ba29e69b8e8598a9468d6ac1cfb1a1b58ead3fbbf870162ca3d61b718babe4e6",
+              "20260914200000_add_provider_booking": "e0517373b3458a51708ed05a5d88df0d214ac33bba35c207106886e072be2d94",
+              "20260914210000_add_operational_lifecycle": "e075e63081cc5c1632c7133635ce816252122fb207cdf85638f8b0f12099e45c",
+              "20260915090000_add_rating_feedback": "87085bb3ce97040dc218c6e99528ce60b61c084ccf0d9a73a4023fa796486bf7",
+              "20260915103000_password_reset_otp": "d678cc983a3745aedf44ff2d21775e8e70f751846e39ee055c880f3e706173f4",
+              "20260915120000_split_phone_fields": "f0d000ac4dd81420a7e8b5fd0396dbf4071460b6cf7e7615d07717f0a32727c6",
+              "20260915130000_add_cancellation_policy_snapshot": "388061fa47472fb96bffc150522f0b1db56357a9abc96f4ee3d91ef62decdd0f",
+              "20260915150000_add_delivery_location_coordinates": "4652a6f3c518a7e3ed5ba45432662561ccb3698a84b4391b0442f217a3ee458c",
+              "20260928120000_add_payment_domain": "772d692c04fc41043c85e21d7470f539acc6aa263ff148ee5312d8fe2dc33f99",
+              "20260928180000_payment_cashfree_phase2a": "d09585138826160562790c690f5052da0bca399b39df2902a596403dbe410490",
+              "20261010120000_delivery_rating_experience_dimensions": "b947d91ad377eb300b997b41a0c38f4eef3eb4b5054babb836a7bf6b2cf10250",
+              "20261024143000_add_platform_runtime_settings": "a95df087c15f0413ac188ff2187d2e43b7f41cdf3cdf0626396fe4e345aa9e8f",
+              "20261024150000_add_platform_service_fee_runtime_setting": "ca60dbe52cffb7855ed16561a447ff6d3ff5885fe4b20edb27259d94d8df7baa",
+              "20261030120000_add_provider_auth_token": "02b3a3487a532d6a8cdc82fe9b38f8eca816ac8ac9dd5eb1b49505e42cc3927b",
+              "20261031060303_add_provider_accounting": "3c2638ee91f2b7b437a835a073e14aa4b5a66c251761bf30a4e1f61eb08350b8",
+              "20261114120000_provider_api_audit_observability": "0ae6f5baa1c448a65ffb2b6b338449367e401281de85863cd2f09e1bfa398804",
+              "20261114140000_provider_api_call_webhook_ingress": "be9a3df1dba8fae020f15a974def97ea05f6aa18631e8b6c6cc75715db0b25c3",
+              "20261115140000_orchestration_controlled_first_live_marker": "b86ed1d7322169b16b975fb54b57162017d8b6bccb6b610e53429257fa52b8b1",
+              "20261121120000_operator_finance_test_flags": "fcaccb8ec0a2157d6d31546e09b18344282d21ea90142771425ce9f4d8a394af",
+              "20261122120000_provider_cost_absorption": "f5a49d4bf5000f40aa1f72ba11b928577723f46df9a4d2ef756fa14180f84ae9",
+              "20261123120000_refund_reconciliation_audit": "6c071394d5723fe2352c0c0d504e332ec5772776b95e5aa3fe03a4d6593d8cb8",
+              "20261124120000_refresh_token_rotation": "48ec93b93ab7950df3821ebd9956591fdafa3ce098f5f9c7492312bf157860ea",
+              "20261125120000_operational_polling_claim": "aca9a93f9b42ccc1fe8ac5e4bea20699e78903884342b4d274f77f7727443d7e",
+              "20261126120000_refund_reconciliation_scheduler": "4b36b5858d95766a25aa3c7755ef6496fc64687c175d95bc215627388900df98",
+              "20261127120000_cancellation_active_unique": "eeafe98284110aa9c2e926d5d6c8cb5220cc7a89c87edb533cc8103ba9c6ff0a",
+              "20261215120000_refresh_session_coordination": "3e42e3f19b5cb2a69c0a0ea00a82825977a5699fa68bd0b7b9d2e97812c84af5",
+              "20261216120000_add_waitlist_launch_2027": "573cf8dfa0dd3e101af633cc5bfbea01104fd3c43a034b4e95fa68cd955441a2",
+              "20261216130000_add_waitlist_confirmation_provider_message_id": "0fcbe16a5e2e755a3049ee843a876576d575665316178d34ca92a85637514f98",
+              "20261216140000_add_waitlist_confirmation_claim_token": "ddd5f11e9ead4e09d58f7ee00fdfe1efaac23d05302ecc3319523aaa83579c83",
+              "20261216150000_add_launch_campaign_content": "ffd9c30a14d68905c0398ccaac04eade9344db99fa331e2f7ea9971daede71d2",
+              "20261225190000_phase19kc_confirmation_worker_activation_safety": "b9bca0d4b228cf029e3dafcd3df3180130f394da735f2fa7c2d475957b74016c",
+              "20261228120000_phase20b_automatic_rollout_and_canonical_email": "31fe7f98cb369569b3b139de6b54e6d700fc3f25ddf1da57c5d7351836512f9f",
+              "20261230120000_add_waitlist_runtime_setting_keys": "862f48a58506aa64407acd0f6a27578f8dec75ece46289c5a59a2c9ff28d556a",
+          }
+          dirs = sorted(p for p in Path("prisma/migrations").iterdir() if p.is_dir())
+          names = [p.name for p in dirs]
+          if names != sorted(names) or len(names) != len(set(names)):
+              sys.exit("Migration directories are not strictly sorted/unique")
+          if names != sorted(expected):
+              missing = sorted(set(expected) - set(names))
+              extra = sorted(set(names) - set(expected))
+              sys.exit(f"Migration directory mismatch missing={missing} extra={extra}")
+          for d in dirs:
+              f = d / "migration.sql"
+              if not f.is_file():
+                  sys.exit(f"Missing migration.sql: {d}")
+              actual = hashlib.sha256(f.read_bytes()).hexdigest()
+              if actual != expected[d.name]:
+                  sys.exit(f"SHA-256 mismatch: {d.name}")
+          lock = Path("prisma/migrations/migration_lock.toml").read_text()
+          if 'provider = "postgresql"' not in lock:
+              sys.exit("Unexpected migration lock provider")
+          print(f"Verified {len(dirs)} ordered migrations and SHA-256 manifest.")
+          PY
+
+  unit:
+    name: Backend typecheck, lint, build and unit tests
+    needs: migration-manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HUSKY: "0"
+      NODE_ENV: test
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      WAITLIST_LAUNCH_ENABLED: "false"
+      WAITLIST_RESEND_WEBHOOK_ENABLED: "false"
+    steps:
+      - name: Resolve pinned sibling release SHAs
+        id: shas
+        env:
+          ADMIN_INPUT: ${{ inputs.admin_panel_sha }}
+          CUSTOMER_INPUT: ${{ inputs.customer_platform_sha }}
+          ADMIN_VAR: ${{ vars.WAITLIST_ADMIN_PANEL_SHA }}
+          CUSTOMER_VAR: ${{ vars.WAITLIST_CUSTOMER_PLATFORM_SHA }}
+        run: |
+          set -euo pipefail
+          ADMIN_SHA="${ADMIN_INPUT:-$ADMIN_VAR}"
+          CUSTOMER_SHA="${CUSTOMER_INPUT:-$CUSTOMER_VAR}"
+          if ! [[ "$ADMIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Missing/invalid WAITLIST_ADMIN_PANEL_SHA or admin_panel_sha input; supply the immutable Admin Panel release commit SHA after owner-approved commits exist." >&2
+            exit 1
+          fi
+          if ! [[ "$CUSTOMER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Missing/invalid WAITLIST_CUSTOMER_PLATFORM_SHA or customer_platform_sha input; supply the immutable Customer Platform release commit SHA after owner-approved commits exist." >&2
+            exit 1
+          fi
+          echo "admin=$ADMIN_SHA" >> "$GITHUB_OUTPUT"
+          echo "customer=$CUSTOMER_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Check out backend repository
+        uses: actions/checkout@v4
+        with:
+          path: backend
+          persist-credentials: false
+
+      - name: Check out pinned Admin Panel release source
+        uses: actions/checkout@v4
+        with:
+          repository: duut04-cmyk/duut-admin-panel
+          ref: ${{ steps.shas.outputs.admin }}
+          path: admin-panel
+          token: ${{ secrets.ADMIN_PANEL_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Check out pinned Customer Platform release source
+        uses: actions/checkout@v4
+        with:
+          repository: duut04-cmyk/customer-platform
+          ref: ${{ steps.shas.outputs.customer }}
+          path: customer-platform
+          token: ${{ secrets.CUSTOMER_PLATFORM_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Set up Node.js 22.23.5
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            admin-panel/package-lock.json
+            customer-platform/package-lock.json
+
+      - name: Install admin-panel dependencies
+        working-directory: admin-panel
+        run: npm ci
+
+      - name: Install customer-platform dependencies
+        working-directory: customer-platform
+        run: npm ci
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Generate and validate Prisma client/schema
+        working-directory: backend
+        run: |
+          npm run prisma:generate
+          npm run prisma:validate
+
+      - name: TypeScript typecheck
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: ESLint
+        working-directory: backend
+        run: npm run lint
+
+      - name: Production build
+        working-directory: backend
+        run: npm run build
+
+      - name: Backend unit and contract suite
+        working-directory: backend
+        run: npm test
+
+      - name: Verify cross-application policy test executed and did not skip
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          npx vitest run tests/waitlist.cross-application-policy-consistency.test.ts --reporter=verbose | tee /tmp/cross-app-waitlist.log
+          if grep -qi "skipped" /tmp/cross-app-waitlist.log; then
+            echo "Cross-application waitlist policy test was skipped; release compatibility is not verified." >&2
+            exit 1
+          fi
+
+  postgres:
+    name: Disposable PostgreSQL migration replay and DB-gated tests
+    needs: migration-manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_waitlist
+          POSTGRES_PASSWORD: ci_waitlist_ephemeral
+          POSTGRES_DB: doot_pg_concurrency_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_waitlist -d doot_pg_concurrency_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      HUSKY: "0"
+      NODE_ENV: test
+      DATABASE_URL: postgresql://ci_waitlist:ci_waitlist_ephemeral@127.0.0.1:5432/doot_pg_concurrency_test
+      DIRECT_URL: postgresql://ci_waitlist:ci_waitlist_ephemeral@127.0.0.1:5432/doot_pg_concurrency_test
+      TEST_DATABASE_URL: postgresql://ci_waitlist:ci_waitlist_ephemeral@127.0.0.1:5432/doot_pg_concurrency_test
+      TEST_DIRECT_URL: postgresql://ci_waitlist:ci_waitlist_ephemeral@127.0.0.1:5432/doot_pg_concurrency_test
+      WAITLIST_LAUNCH_ENABLED: "false"
+      WAITLIST_RESEND_WEBHOOK_ENABLED: "false"
+    steps:
+      - name: Check out backend repository
+        uses: actions/checkout@v4
+        with:
+          path: backend
+          persist-credentials: false
+
+      - name: Set up Node.js 22.23.5
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run prisma:generate
+
+      - name: Apply 38 migrations to ephemeral CI PostgreSQL
+        working-directory: backend
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate status
+
+      - name: Verify database migration history and checksums
+        working-directory: backend
+        run: |
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const crypto = require("node:crypto");
+          const { PrismaClient } = require("@prisma/client");
+          (async () => {
+            const prisma = new PrismaClient();
+            try {
+              const rows = await prisma.$queryRawUnsafe(
+                'SELECT migration_name, checksum, finished_at, rolled_back_at FROM "_prisma_migrations" ORDER BY migration_name',
+              );
+              if (rows.length !== 38) throw new Error(`Expected 38 migration rows, got ${rows.length}`);
+              const expected = new Map();
+              for (const dir of fs.readdirSync("prisma/migrations", { withFileTypes: true })) {
+                if (!dir.isDirectory()) continue;
+                const file = path.join("prisma/migrations", dir.name, "migration.sql");
+                expected.set(dir.name, crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
+              }
+              for (const row of rows) {
+                if (!row.finished_at || row.rolled_back_at) throw new Error(`Migration not cleanly applied: ${row.migration_name}`);
+                if (!expected.has(row.migration_name)) throw new Error(`Unexpected migration row: ${row.migration_name}`);
+                if (row.checksum !== expected.get(row.migration_name)) throw new Error(`Checksum mismatch: ${row.migration_name}`);
+                expected.delete(row.migration_name);
+              }
+              if (expected.size !== 0) throw new Error(`Missing applied migrations: ${[...expected.keys()].join(", ")}`);
+              console.log("Verified 38 applied migrations with matching checksums.");
+            } finally {
+              await prisma.$disconnect();
+            }
+          })().catch((err) => { console.error(err.message); process.exit(1); });
+          NODE
+
+      - name: Run DB-gated waitlist integration tests
+        working-directory: backend
+        run: |
+          npx vitest run \
+            tests/waitlist.phase24.postgres.integration.test.ts
+
+  audit:
+    name: Dependency audit review
+    needs: migration-manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: "0"
+    steps:
+      - name: Check out backend repository
+        uses: actions/checkout@v4
+        with:
+          path: backend
+          persist-credentials: false
+
+      - name: Set up Node.js 22.23.5
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Runtime dependency audit policy
+        working-directory: backend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Full dependency audit policy
+        working-directory: backend
+        run: npm audit --audit-level=high

@@ -86,6 +86,9 @@ describe("Phase 7 audit fixes", () => {
       deliveryRepo,
       trackingRepo,
       new DeliveryLifecycleService(deliveryRepo),
+      undefined,
+      bookingRepo,
+      new InMemoryCancellationRepository(),
     );
 
     await tracking.ingestFromWebhook({

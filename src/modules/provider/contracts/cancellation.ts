@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-export const cancellationOutcomeSchema = z.enum([
-  "CANCELLED",
-  "REJECTED",
-  "UNKNOWN",
-]);
+export const cancellationOutcomeSchema = z.enum(["CANCELLED", "REJECTED", "UNKNOWN"]);
 
 export const cancellationRequestSchema = z.object({
   providerBookingId: z.string().min(1),

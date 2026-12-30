@@ -42,7 +42,7 @@ describe("cancellation eligibility", () => {
           deliveryStatus: "OPTION_READY",
           bookingStatus: null,
         }),
-      ).toEqual({ allowed: true, localOnly: true });
+      ).toEqual({ allowed: true, localOnly: true, path: "PRE_BOOKING_LOCAL" });
     });
 
     it("allows provider cancel when booked", () => {
@@ -51,7 +51,7 @@ describe("cancellation eligibility", () => {
           deliveryStatus: "BOOKED",
           bookingStatus: "BOOKED",
         }),
-      ).toEqual({ allowed: true, localOnly: false });
+      ).toEqual({ allowed: true, localOnly: false, path: "PROVIDER_BOOKED" });
     });
 
     it("allows provider cancel after driver assignment", () => {
@@ -60,7 +60,7 @@ describe("cancellation eligibility", () => {
           deliveryStatus: "DRIVER_ASSIGNED",
           bookingStatus: "BOOKED",
         }),
-      ).toEqual({ allowed: true, localOnly: false });
+      ).toEqual({ allowed: true, localOnly: false, path: "PROVIDER_BOOKED" });
     });
 
     it("blocks cancel when booking outcome is unknown", () => {
@@ -69,7 +69,7 @@ describe("cancellation eligibility", () => {
           deliveryStatus: "BOOKED",
           bookingStatus: "UNKNOWN",
         }),
-      ).toEqual({ allowed: false, localOnly: false });
+      ).toEqual({ allowed: false, localOnly: false, path: null });
     });
 
     it("blocks cancel after pickup even with booked booking", () => {
@@ -78,16 +78,128 @@ describe("cancellation eligibility", () => {
           deliveryStatus: "IN_TRANSIT",
           bookingStatus: "BOOKED",
         }),
-      ).toEqual({ allowed: false, localOnly: false });
+      ).toEqual({ allowed: false, localOnly: false, path: null });
     });
 
     it("blocks cancel during active booking attempt", () => {
       expect(
         canCancelWithBooking({
           deliveryStatus: "BOOKING",
-          bookingStatus: "PROCESSING",
+          bookingStatus: "BOOKING",
         }),
-      ).toEqual({ allowed: false, localOnly: false });
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("blocks customer cancel for BOOKING + PENDING_COST", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "PENDING_COST",
+          role: "CUSTOMER",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("blocks customer cancel for BOOKING + HOLD", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "HOLD",
+          role: "CUSTOMER",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("allows admin cancel for BOOKING + PENDING_COST with Shiprocket refs", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "PENDING_COST",
+          role: "ADMIN",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({
+        allowed: true,
+        localOnly: false,
+        path: "ADMIN_POST_AWB_COST_HOLD",
+      });
+    });
+
+    it("allows admin cancel for BOOKING + HOLD with Shiprocket refs", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "HOLD",
+          role: "ADMIN",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({
+        allowed: true,
+        localOnly: false,
+        path: "ADMIN_POST_AWB_COST_HOLD",
+      });
+    });
+
+    it("rejects admin path without resolvable Shiprocket order id", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "HOLD",
+          role: "ADMIN",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: false,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("rejects admin path without post-AWB reference", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "PENDING_COST",
+          role: "ADMIN",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: false,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("rejects admin path for non-Shiprocket provider", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKING",
+          bookingStatus: "HOLD",
+          role: "ADMIN",
+          providerCode: "MOCK",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
+    });
+
+    it("rejects admin special path once delivery leaves BOOKING", () => {
+      expect(
+        canCancelWithBooking({
+          deliveryStatus: "BOOKED",
+          bookingStatus: "HOLD",
+          role: "ADMIN",
+          providerCode: "SHIPROCKET",
+          hasResolvableShiprocketOrderId: true,
+          hasPostAwbReference: true,
+        }),
+      ).toEqual({ allowed: false, localOnly: false, path: null });
     });
   });
 

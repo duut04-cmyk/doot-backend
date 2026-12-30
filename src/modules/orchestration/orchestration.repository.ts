@@ -94,6 +94,7 @@ function mapOption(row: {
   score: PrismaNamespace.Decimal;
   scoreBreakdown: unknown;
   selectionReason: string;
+  controlledFirstLiveSelection?: boolean;
   quoteSnapshot: unknown;
   availabilitySnapshot: unknown;
   etaSnapshot: unknown;
@@ -111,6 +112,7 @@ function mapOption(row: {
     score: Number(row.score.toString()),
     scoreBreakdown: row.scoreBreakdown as ScoreBreakdown,
     selectionReason: row.selectionReason,
+    controlledFirstLiveSelection: row.controlledFirstLiveSelection ?? false,
     quoteSnapshot: row.quoteSnapshot as Record<string, unknown>,
     availabilitySnapshot: row.availabilitySnapshot as Record<string, unknown> | null,
     etaSnapshot: row.etaSnapshot as Record<string, unknown> | null,
@@ -193,6 +195,7 @@ export interface IOrchestrationRepository {
       score: number;
       scoreBreakdown: ScoreBreakdown;
       selectionReason: string;
+      controlledFirstLiveSelection?: boolean;
       quoteSnapshot: Record<string, unknown>;
       availabilitySnapshot: Record<string, unknown> | null;
       etaSnapshot: Record<string, unknown> | null;
@@ -448,6 +451,7 @@ export class PrismaOrchestrationRepository implements IOrchestrationRepository {
       score: number;
       scoreBreakdown: ScoreBreakdown;
       selectionReason: string;
+      controlledFirstLiveSelection?: boolean;
       quoteSnapshot: Record<string, unknown>;
       availabilitySnapshot: Record<string, unknown> | null;
       etaSnapshot: Record<string, unknown> | null;
@@ -466,6 +470,7 @@ export class PrismaOrchestrationRepository implements IOrchestrationRepository {
         score: toDecimal(input.score) ?? new PrismaNamespace.Decimal(0),
         scoreBreakdown: input.scoreBreakdown as unknown as Prisma.InputJsonValue,
         selectionReason: input.selectionReason,
+        controlledFirstLiveSelection: input.controlledFirstLiveSelection ?? false,
         quoteSnapshot: input.quoteSnapshot as unknown as Prisma.InputJsonValue,
         availabilitySnapshot: input.availabilitySnapshot
           ? (input.availabilitySnapshot as unknown as Prisma.InputJsonValue)

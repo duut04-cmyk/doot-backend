@@ -7,6 +7,21 @@ import { parseShiprocketHyperlocalServiceability } from "../src/modules/provider
 const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures/shiprocket");
 
 describe("parseShiprocketHyperlocalServiceability", () => {
+  it("parses live Quick route-A fixture without courier id", () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(fixtureDir, "hyperlocal-serviceability-live-quick-route-a.json"),
+        "utf8",
+      ),
+    );
+    const parsed = parseShiprocketHyperlocalServiceability(fixture);
+    expect(parsed.candidates[0]?.amountInr).toBe(121);
+    expect(parsed.candidates[0]?.providerQuoteId).toBe("Shiprocket Quick-0");
+    const raw = parsed.candidates[0]?.raw as Record<string, unknown>;
+    expect(raw.courier_id).toBeUndefined();
+    expect(raw.courier_company_id).toBeUndefined();
+  });
+
   it("parses Sandbox panel example with string rate 345.3", () => {
     const fixture = JSON.parse(
       readFileSync(

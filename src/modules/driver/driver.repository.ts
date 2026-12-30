@@ -8,8 +8,7 @@ import { getPrismaClient } from "../../config/database.js";
 import type { DriverAssignmentDto } from "./driver.types.js";
 
 export type DriverDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+  Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 function mapRow(row: {
   id: string;
@@ -151,9 +150,7 @@ export class PrismaDriverRepository implements IDriverRepository {
       status: input.status,
       source: input.source,
       providerStatus: input.providerStatus,
-      metadata: input.metadata
-        ? (input.metadata as Prisma.InputJsonValue)
-        : undefined,
+      metadata: input.metadata ? (input.metadata as Prisma.InputJsonValue) : undefined,
     };
 
     if (existing) {

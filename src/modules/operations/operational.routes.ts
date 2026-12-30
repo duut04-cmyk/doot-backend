@@ -32,6 +32,7 @@ import {
   trackingController,
   type TrackingController,
 } from "../tracking/tracking.controller.js";
+import { trackingHistoryQuerySchema } from "../tracking/tracking.schema.js";
 
 type AuthenticateMiddleware = (
   req: Request,
@@ -74,7 +75,10 @@ export function createOperationalRouter(options?: {
   router.get(
     "/:id/tracking/history",
     auth,
-    validateRequest({ params: deliveryIdParamsSchema }),
+    validateRequest({
+      params: deliveryIdParamsSchema,
+      query: trackingHistoryQuerySchema,
+    }),
     tracking.getHistory,
   );
 
@@ -171,15 +175,26 @@ export function createOperationalRouter(options?: {
 export function createAdminOperationalRouter(options?: {
   driverController?: DriverController;
   trackingController?: TrackingController;
+  cancellationController?: CancellationController;
   authenticateMiddleware?: AuthenticateMiddleware;
   enableDriverSimulation?: boolean;
 }): Router {
   const router = Router({ mergeParams: true });
   const driver = options?.driverController ?? driverController;
   const tracking = options?.trackingController ?? trackingController;
+  const cancellation = options?.cancellationController ?? cancellationController;
   const auth = options?.authenticateMiddleware ?? authenticate;
 
   router.use(auth, requireRole("ADMIN"));
+
+  router.post(
+    "/:id/cancel",
+    validateRequest({
+      params: deliveryIdParamsSchema,
+      body: cancelDeliveryBodySchema,
+    }),
+    cancellation.cancel,
+  );
 
   router.post(
     "/:id/driver/refresh",
@@ -220,7 +235,10 @@ export function createAdminOperationalRouter(options?: {
 
   router.get(
     "/:id/tracking/history",
-    validateRequest({ params: deliveryIdParamsSchema }),
+    validateRequest({
+      params: deliveryIdParamsSchema,
+      query: trackingHistoryQuerySchema,
+    }),
     tracking.getHistory,
   );
 

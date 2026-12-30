@@ -36,7 +36,9 @@ import {
   getShiprocketLiveLifecycleArtifactRecorder,
   type ShiprocketLiveLifecycleDbSnapshot,
 } from "./shiprocket-live-lifecycle-artifacts.js";
+import { issueControlledFirstLiveOperatorAuthorizationFromFirstLiveBookConfirm } from "./shiprocket-controlled-first-live-operator-auth.js";
 import {
+  assertShiprocketFirstLiveBookConfirmation,
   assertShiprocketProductionBaseUrl,
   ShiprocketLiveLifecycleGuardError,
 } from "./shiprocket-live-lifecycle.guards.js";
@@ -49,7 +51,7 @@ import {
 } from "./shiprocket-live-lifecycle-runner.lib.js";
 import { SHIPROCKET_PROVIDER_CODE } from "./shiprocket.constants.js";
 import { isValidShiprocketAwbCode } from "./shiprocket-order-show.parse.js";
-import { requireShiprocketCourierId } from "./shiprocket-metadata.util.js";
+import { assertShiprocketBookingCourierAssignmentReady } from "./shiprocket-awb-courier-policy.js";
 import { ShiprocketLiveLifecycleExecuteError } from "./shiprocket-live-lifecycle.errors.js";
 import { assertShiprocketLiveProviderIdentity } from "./shiprocket-live-provider-identity.js";
 
@@ -74,6 +76,7 @@ export type ShiprocketLiveLifecycleExecuteInput = {
   deliveryReference: string;
   confirmLiveHost?: string;
   confirmCancel?: string;
+  confirmFirstLiveBook?: string;
   shiprocketEnabled: boolean;
   shiprocketBookingEnabled: boolean;
   pickupLocation: string | undefined;
@@ -262,7 +265,7 @@ export async function resolveLiveLifecycleExecuteContext(input: {
     ),
   });
 
-  requireShiprocketCourierId({
+  assertShiprocketBookingCourierAssignmentReady({
     providerMetadata: bookingRequest.providerMetadata,
     providerQuoteId: bookingRequest.providerQuoteId,
   });
@@ -458,6 +461,20 @@ export async function runShiprocketLiveLifecycle(
     );
   }
 
+  if (input.skipCancellation) {
+    assertShiprocketFirstLiveBookConfirmation({
+      confirmPhrase: input.confirmFirstLiveBook,
+    });
+  }
+
+  const controlledFirstLiveOperatorAuthorization = input.skipCancellation
+    ? issueControlledFirstLiveOperatorAuthorizationFromFirstLiveBookConfirm({
+        confirmFirstLiveBook: input.confirmFirstLiveBook,
+        deliveryId: input.deliveryId,
+        operation: "booking",
+      })
+    : undefined;
+
   let runDirectory: string | null = null;
   try {
     await prepareShiprocketLiveLifecycleArtifactRun({
@@ -479,6 +496,9 @@ export async function runShiprocketLiveLifecycle(
         requestId,
         idempotencyKey: liveExecuteIdempotencyKey(input.runId, "confirm"),
         requestHash: hashConfirmRequest(),
+        ...(controlledFirstLiveOperatorAuthorization
+          ? { controlledFirstLiveOperatorAuthorization }
+          : {}),
       });
     } catch (error) {
       if (error instanceof AppError && error.code === ErrorCodes.BOOKING_UNKNOWN) {

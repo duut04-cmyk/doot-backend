@@ -21,10 +21,12 @@ import {
   setShiprocketLiveLifecycleArtifactRecorder,
 } from "../src/modules/provider/adapters/shiprocket/shiprocket-live-lifecycle-artifacts.js";
 import {
+  assertShiprocketFirstLiveBookConfirmation,
   assertShiprocketLiveCancelConfirmation,
   assertShiprocketLiveHostConfirmation,
   assertShiprocketProductionBaseUrl,
   assertShiprocketProviderLiveEnvironment,
+  SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
   SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE,
   SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
   ShiprocketLiveLifecycleGuardError,
@@ -107,6 +109,17 @@ describe("Shiprocket live lifecycle guards", () => {
     expect(() =>
       assertShiprocketLiveCancelConfirmation({
         confirmPhrase: SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE,
+      }),
+    ).not.toThrow();
+  });
+
+  it("requires separate first-live book confirmation for book-only mode", () => {
+    expect(() =>
+      assertShiprocketFirstLiveBookConfirmation({ confirmPhrase: undefined }),
+    ).toThrow(ShiprocketLiveLifecycleGuardError);
+    expect(() =>
+      assertShiprocketFirstLiveBookConfirmation({
+        confirmPhrase: SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
       }),
     ).not.toThrow();
   });
@@ -323,6 +336,11 @@ describe("Shiprocket cancellation guardrails", () => {
 
 describe("ProviderHttpClient live artifact hook", () => {
   it("records exchanges when recorder is active", async () => {
+    const { providerApiCallService } =
+      await import("../src/modules/provider/provider-api-call.service.js");
+    const persistSpy = vi
+      .spyOn(providerApiCallService, "persist")
+      .mockResolvedValue({ persisted: true, id: "audit-mock-1" });
     const writes: unknown[] = [];
     setShiprocketLiveLifecycleArtifactRecorder({
       runId: "test-run",
@@ -368,6 +386,8 @@ describe("ProviderHttpClient live artifact hook", () => {
 
     expect(writes.length).toBe(1);
     expect((writes[0] as { outcome: string }).outcome).toBe("success");
+    expect(persistSpy).toHaveBeenCalled();
+    persistSpy.mockRestore();
     setShiprocketLiveLifecycleArtifactRecorder(null);
   });
 });

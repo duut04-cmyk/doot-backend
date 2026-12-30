@@ -69,9 +69,4 @@ export const PROVIDER_VEHICLE_TYPE_VALUES = [
   "TRUCK",
 ] as const;
 
-export const PACKAGE_TYPE_VALUES = [
-  "MEDICINE",
-  "FOOD",
-  "DOCUMENT",
-  "OTHER",
-] as const;
+export const PACKAGE_TYPE_VALUES = ["MEDICINE", "FOOD", "DOCUMENT", "OTHER"] as const;

@@ -64,6 +64,7 @@ export class ProviderWebhookEventRepository implements IProviderWebhookEventRepo
   ): Promise<ProviderWebhookEventDto> {
     const prisma = getPrismaClient();
     try {
+      const initialStatus = input.processingStatus ?? "RECEIVED";
       return await prisma.providerWebhookEvent.create({
         data: {
           providerCode: input.providerCode,
@@ -71,12 +72,17 @@ export class ProviderWebhookEventRepository implements IProviderWebhookEventRepo
           providerEventKey: input.providerEventKey,
           providerOrderId: input.providerOrderId,
           providerDeliveryId: input.providerDeliveryId,
+          deliveryId: input.deliveryId ?? null,
+          correlationId: input.correlationId ?? null,
           eventDatetime: input.eventDatetime,
           signatureVerified: input.signatureVerified,
           payloadHash: input.payloadHash,
           payload: input.payload as Prisma.InputJsonValue,
           normalizedEvent: input.normalizedEvent as Prisma.InputJsonValue,
-          processingStatus: "RECEIVED",
+          processingStatus: initialStatus,
+          processingError: input.processingError ?? null,
+          processedAt: initialStatus === "RECEIVED" ? null : new Date(),
+          processingAttempts: initialStatus === "RECEIVED" ? 0 : 1,
         },
       });
     } catch (error) {
@@ -152,6 +158,7 @@ export class ProviderWebhookEventRepository implements IProviderWebhookEventRepo
       processingStatus: input.processingStatus,
       processingError: input.processingError ?? null,
       processedAt: new Date(),
+      processingAttempts: { increment: 1 },
     };
 
     if (input.leaseToken) {

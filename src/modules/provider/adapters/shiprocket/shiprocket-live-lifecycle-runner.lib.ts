@@ -16,7 +16,7 @@ import {
   createShiprocketLiveLifecycleArtifactRecorder,
   setShiprocketLiveLifecycleArtifactRecorder,
 } from "./shiprocket-live-lifecycle-artifacts.js";
-import { requireShiprocketCourierId } from "./shiprocket-metadata.util.js";
+import { assertShiprocketBookingCourierAssignmentReady } from "./shiprocket-awb-courier-policy.js";
 
 export type ShiprocketLiveLifecyclePreflightInput = {
   dryRun: boolean;
@@ -70,11 +70,11 @@ export function runShiprocketLiveLifecyclePreflight(
   checks.push("delivery_reference");
 
   if (input.bookingRequest) {
-    requireShiprocketCourierId({
+    assertShiprocketBookingCourierAssignmentReady({
       providerMetadata: input.bookingRequest.providerMetadata,
       providerQuoteId: input.bookingRequest.providerQuoteId,
     });
-    checks.push("courier_id");
+    checks.push("courier_assignment_policy");
 
     buildShiprocketAdhocOrderPayload({
       request: input.bookingRequest,
