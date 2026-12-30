@@ -216,6 +216,9 @@ describe("Auth Part 4 Google login", () => {
     });
     expect(refreshed.data.accessToken).toBeTruthy();
 
+    for (const rotation of repository.refreshRotations) {
+      rotation.expiresAt = new Date(Date.now() - 1000);
+    }
     await expect(
       service.refreshSession({ refreshToken: login.data.refreshToken }),
     ).rejects.toMatchObject({ code: ErrorCodes.INVALID_REFRESH_TOKEN });

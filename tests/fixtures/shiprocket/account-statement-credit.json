@@ -1,0 +1,28 @@
+{
+  "data": [
+    {
+      "transaction_id": "tx-debit",
+      "order_id": "16161616",
+      "channel_order_id": "DOOT-TEST-1",
+      "awb_code": "SR123456789IN",
+      "action": "debit",
+      "charge": "freight",
+      "description": "Freight Charge",
+      "debit_amount": "133.00",
+      "credit_amount": "0",
+      "created_at": "2026-11-22 10:00:00"
+    },
+    {
+      "transaction_id": "tx-credit",
+      "order_id": "16161616",
+      "channel_order_id": "DOOT-TEST-1",
+      "awb_code": "SR123456789IN",
+      "action": "credit",
+      "charge": "freight",
+      "description": "Freight Charge Reversed",
+      "debit_amount": "0",
+      "credit_amount": "133.00",
+      "created_at": "2026-11-22 11:00:00"
+    }
+  ]
+}

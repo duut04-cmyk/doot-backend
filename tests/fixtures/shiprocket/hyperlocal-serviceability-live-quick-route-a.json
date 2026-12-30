@@ -1,0 +1,13 @@
+{
+  "status": true,
+  "data": [
+    {
+      "etd": "Nov 14, 2026",
+      "rates": 121,
+      "distance": 9.57,
+      "etd_hours": 1,
+      "rto_rates": 121,
+      "courier_name": "Shiprocket Quick"
+    }
+  ]
+}

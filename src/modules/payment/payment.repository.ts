@@ -38,6 +38,7 @@ function mapPayment(row: {
   failedAt: Date | null;
   expiredAt: Date | null;
   refundedAmount: PrismaNamespace.Decimal;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
   updatedAt: Date;
 }): PaymentDto {
@@ -56,6 +57,7 @@ function mapPayment(row: {
     failedAt: row.failedAt,
     expiredAt: row.expiredAt,
     refundedAmount: moneyToNumber(row.refundedAmount),
+    isOperatorFinanceTest: row.isOperatorFinanceTest,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -113,6 +115,12 @@ function mapRefund(row: {
   idempotencyKey: string;
   requestedAt: Date;
   processedAt: Date | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+  reconciliationAttempts: number;
+  lastReconciledAt: Date | null;
+  nextReconciliationAt: Date | null;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
   updatedAt: Date;
 }): RefundDto {
@@ -130,6 +138,12 @@ function mapRefund(row: {
     idempotencyKey: row.idempotencyKey,
     requestedAt: row.requestedAt,
     processedAt: row.processedAt,
+    failureCode: row.failureCode,
+    failureMessage: row.failureMessage,
+    reconciliationAttempts: row.reconciliationAttempts,
+    lastReconciledAt: row.lastReconciledAt,
+    nextReconciliationAt: row.nextReconciliationAt,
+    isOperatorFinanceTest: row.isOperatorFinanceTest,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -147,6 +161,7 @@ function mapLedger(row: {
   description: string | null;
   idempotencyKey: string;
   metadata: unknown;
+  isOperatorFinanceTest: boolean;
   createdAt: Date;
 }): LedgerEntryDto {
   return {
@@ -161,6 +176,7 @@ function mapLedger(row: {
     description: row.description,
     idempotencyKey: row.idempotencyKey,
     metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+    isOperatorFinanceTest: row.isOperatorFinanceTest,
     createdAt: row.createdAt,
   };
 }
@@ -195,6 +211,20 @@ export interface IPaymentRepository {
     client?: PaymentDbClient,
   ): Promise<RefundDto | null>;
   findRefundByGatewayRefundId(gatewayRefundId: string): Promise<RefundDto | null>;
+  /** PENDING refunds due for reconciliation at `now`, oldest first. */
+  listPendingRefunds(input: { limit: number; now: Date }): Promise<RefundDto[]>;
+  /** Record reconciliation audit fields without changing the refund status. */
+  recordRefundReconciliation(
+    input: {
+      refundId: string;
+      failureCode?: string | null;
+      failureMessage?: string | null;
+      lastReconciledAt?: Date | null;
+      nextReconciliationAt?: Date | null;
+      incrementAttempts?: boolean;
+    },
+    client?: PaymentDbClient,
+  ): Promise<RefundDto | null>;
   findLedgerByIdempotencyKey(
     key: string,
     client?: PaymentDbClient,
@@ -218,6 +248,7 @@ export interface IPaymentRepository {
       currency: PaymentCurrency;
       gateway: PaymentGatewayCode;
       pricingSource: PaymentPricingSource;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<PaymentDto>;
@@ -269,6 +300,7 @@ export interface IPaymentRepository {
       reasonCode?: string | null;
       reason?: string | null;
       status?: RefundStatus;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<RefundDto>;
@@ -280,6 +312,11 @@ export interface IPaymentRepository {
       gatewayRefundId?: string | null;
       gatewayRefundReference?: string | null;
       processedAt?: Date | null;
+      failureCode?: string | null;
+      failureMessage?: string | null;
+      lastReconciledAt?: Date | null;
+      nextReconciliationAt?: Date | null;
+      incrementReconciliationAttempts?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<RefundDto | null>;
@@ -295,6 +332,7 @@ export interface IPaymentRepository {
       description?: string | null;
       idempotencyKey: string;
       metadata?: Record<string, unknown> | null;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<LedgerEntryDto>;
@@ -469,6 +507,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       currency: PaymentCurrency;
       gateway: PaymentGatewayCode;
       pricingSource: PaymentPricingSource;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<PaymentDto> {
@@ -481,6 +520,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
         gateway: input.gateway,
         pricingSource: input.pricingSource as unknown as Prisma.InputJsonValue,
         status: "CREATED",
+        isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       },
     });
     return mapPayment(row);
@@ -586,6 +626,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       reasonCode?: string | null;
       reason?: string | null;
       status?: RefundStatus;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<RefundDto> {
@@ -599,6 +640,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
         reasonCode: input.reasonCode ?? null,
         reason: input.reason ?? null,
         status: input.status ?? "REQUESTED",
+        isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       },
     });
     return mapRefund(row);
@@ -612,6 +654,11 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       gatewayRefundId?: string | null;
       gatewayRefundReference?: string | null;
       processedAt?: Date | null;
+      failureCode?: string | null;
+      failureMessage?: string | null;
+      lastReconciledAt?: Date | null;
+      nextReconciliationAt?: Date | null;
+      incrementReconciliationAttempts?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<RefundDto | null> {
@@ -622,6 +669,13 @@ export class PrismaPaymentRepository implements IPaymentRepository {
         gatewayRefundId: input.gatewayRefundId,
         gatewayRefundReference: input.gatewayRefundReference,
         processedAt: input.processedAt,
+        failureCode: input.failureCode,
+        failureMessage: input.failureMessage,
+        lastReconciledAt: input.lastReconciledAt,
+        nextReconciliationAt: input.nextReconciliationAt,
+        ...(input.incrementReconciliationAttempts
+          ? { reconciliationAttempts: { increment: 1 } }
+          : {}),
       },
     });
     if (result.count === 0) {
@@ -631,6 +685,57 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       where: { id: input.refundId },
     });
     return row ? mapRefund(row) : null;
+  }
+
+  async listPendingRefunds(input: { limit: number; now: Date }): Promise<RefundDto[]> {
+    const rows = await this.db().refund.findMany({
+      where: {
+        status: "PENDING",
+        OR: [
+          { nextReconciliationAt: null },
+          { nextReconciliationAt: { lte: input.now } },
+        ],
+      },
+      orderBy: { updatedAt: "asc" },
+      take: Math.max(1, Math.min(input.limit, 100)),
+    });
+    return rows.map(mapRefund);
+  }
+
+  async recordRefundReconciliation(
+    input: {
+      refundId: string;
+      failureCode?: string | null;
+      failureMessage?: string | null;
+      lastReconciledAt?: Date | null;
+      nextReconciliationAt?: Date | null;
+      incrementAttempts?: boolean;
+    },
+    client?: PaymentDbClient,
+  ): Promise<RefundDto | null> {
+    try {
+      const row = await this.db(client).refund.update({
+        where: { id: input.refundId },
+        data: {
+          failureCode: input.failureCode,
+          failureMessage: input.failureMessage,
+          lastReconciledAt: input.lastReconciledAt,
+          nextReconciliationAt: input.nextReconciliationAt,
+          ...(input.incrementAttempts
+            ? { reconciliationAttempts: { increment: 1 } }
+            : {}),
+        },
+      });
+      return mapRefund(row);
+    } catch (error) {
+      if (
+        error instanceof PrismaNamespace.PrismaClientKnownRequestError &&
+        error.code === "P2025"
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async createLedgerEntry(
@@ -645,6 +750,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       description?: string | null;
       idempotencyKey: string;
       metadata?: Record<string, unknown> | null;
+      isOperatorFinanceTest?: boolean;
     },
     client?: PaymentDbClient,
   ): Promise<LedgerEntryDto> {
@@ -662,6 +768,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
         metadata: input.metadata
           ? (input.metadata as unknown as Prisma.InputJsonValue)
           : undefined,
+        isOperatorFinanceTest: input.isOperatorFinanceTest ?? false,
       },
     });
     return mapLedger(row);

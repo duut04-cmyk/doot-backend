@@ -7,6 +7,7 @@ export const SHIPROCKET_SANDBOX_HOST = "api-sandbox.shiprocket.in";
 
 export const SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE = "I_UNDERSTAND_LIVE_PRODUCTION";
 export const SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE = "I_UNDERSTAND_CANCEL_ONCE";
+export const SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE = "I_UNDERSTAND_FIRST_LIVE_BOOK";
 
 export class ShiprocketLiveLifecycleGuardError extends Error {
   constructor(message: string) {
@@ -31,6 +32,16 @@ export function assertShiprocketLiveCancelConfirmation(input: {
   if (input.confirmPhrase?.trim() !== SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE) {
     throw new ShiprocketLiveLifecycleGuardError(
       `Cancellation requires --confirm-cancel ${SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE}`,
+    );
+  }
+}
+
+export function assertShiprocketFirstLiveBookConfirmation(input: {
+  confirmPhrase: string | undefined;
+}): void {
+  if (input.confirmPhrase?.trim() !== SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE) {
+    throw new ShiprocketLiveLifecycleGuardError(
+      `First live book-only run requires --confirm-first-live-book ${SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE}`,
     );
   }
 }

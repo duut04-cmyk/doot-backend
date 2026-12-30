@@ -11,6 +11,7 @@ import { InMemoryBookingRepository } from "./helpers/in-memory-booking-repositor
 import { InMemoryProviderWebhookEventRepository } from "./helpers/in-memory-provider-webhook-event-repository.js";
 import { InMemoryTrackingRepository } from "./helpers/in-memory-tracking-repository.js";
 import { TestShiprocketDeliveryLinkResolver } from "./helpers/test-shiprocket-delivery-link-resolver.js";
+import { InMemoryCancellationRepository } from "./helpers/in-memory-cancellation-repository.js";
 
 const webhookTestState = vi.hoisted(() => ({
   enabled: false,
@@ -87,10 +88,18 @@ describe("Shiprocket provider webhook HTTP", () => {
     trackingRepo = new InMemoryTrackingRepository();
     webhookRepo = new InMemoryProviderWebhookEventRepository();
     const lifecycle = new DeliveryLifecycleService(deliveryRepo);
-    const tracking = new TrackingService(deliveryRepo, trackingRepo, lifecycle);
+    const cancellationRepo = new InMemoryCancellationRepository();
+    const tracking = new TrackingService(
+      deliveryRepo,
+      trackingRepo,
+      lifecycle,
+      undefined,
+      bookingRepo,
+      cancellationRepo,
+    );
     inMemoryService = new ShiprocketProviderWebhookService(
       webhookRepo,
-      new TestShiprocketDeliveryLinkResolver(bookingRepo),
+      new TestShiprocketDeliveryLinkResolver(bookingRepo, deliveryRepo),
       deliveryRepo,
       tracking,
     );

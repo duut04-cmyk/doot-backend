@@ -1,16 +1,13 @@
 import type { DeliveryStatus } from "@prisma/client";
 
-const TERMINAL_STATUSES = new Set<DeliveryStatus>([
-  "DELIVERED",
-  "CANCELLED",
-  "FAILED",
-]);
+const TERMINAL_STATUSES = new Set<DeliveryStatus>(["DELIVERED", "CANCELLED", "FAILED"]);
 
 const ALLOWED_TRANSITIONS: Partial<Record<DeliveryStatus, DeliveryStatus[]>> = {
   CREATED: ["ORCHESTRATING", "CANCELLED"],
   ORCHESTRATING: ["OPTION_READY", "FAILED", "CANCELLED"],
   OPTION_READY: ["BOOKING", "CANCELLED"],
-  BOOKING: ["BOOKED", "FAILED"],
+  /** CANCELLED: admin post-AWB abort while cost pending/hold (Stage 3L.8). */
+  BOOKING: ["BOOKED", "FAILED", "CANCELLED"],
   BOOKED: ["DRIVER_ASSIGNED", "PICKUP_OTP_PENDING", "CANCELLED"],
   DRIVER_ASSIGNED: ["PICKUP_OTP_PENDING", "CANCELLED"],
   PICKUP_OTP_PENDING: ["PICKED_UP", "CANCELLED"],

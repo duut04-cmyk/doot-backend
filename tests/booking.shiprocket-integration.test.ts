@@ -10,6 +10,7 @@ vi.mock("../src/config/env.js", async (importOriginal) => {
       SHIPROCKET_ENABLED: true,
       SHIPROCKET_BOOKING_ENABLED: true,
       SHIPROCKET_PICKUP_LOCATION: "Doot Test Pickup",
+      SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR: "28",
     },
   };
 });
@@ -449,10 +450,12 @@ describe("Shiprocket booking integration (service workflows)", () => {
           trackingUrl: null,
           driver: null,
           service: null,
+          amount: { amount: 150, currency: "INR" as const },
           reason: null,
           metadata: {
             shiprocketAwbCode: "AWB999888",
             shiprocketShipmentId: "999888",
+            shiprocketProviderCostSource: "ORDER_SHOW_FREIGHT_CHARGES",
           },
         };
       }
@@ -767,8 +770,12 @@ describe("Shiprocket booking integration (service workflows)", () => {
           trackingUrl: null,
           driver: null,
           service: null,
+          amount: { amount: 150, currency: "INR" as const },
           reason: null,
-          metadata: { shiprocketAwbCode: "AWB123" },
+          metadata: {
+            shiprocketAwbCode: "AWB123",
+            shiprocketProviderCostSource: "ORDER_SHOW_FREIGHT_CHARGES",
+          },
         };
       }
       throw new Error(`Unexpected ${input.operation}`);
@@ -819,13 +826,20 @@ describe("Shiprocket booking integration (service workflows)", () => {
       quotedAmount: 150,
       quotedCurrency: "INR",
       providerQuoteId: "Q1",
-      quoteSnapshot: { amount: 150, currency: "INR" },
+      quoteSnapshot: {
+        amount: 150,
+        currency: "INR",
+        providerMetadata: {
+          shiprocketAwbCode: "AWB12345",
+          shiprocketShipmentId: "555444",
+        },
+      },
       requestId: "req-old",
     });
     await bookingRepo.finalizeBooking({
       bookingId: bookingRepo.bookings[0]!.id,
       status: "BOOKED",
-      providerOrderId: "SR-ORDER-3",
+      providerOrderId: "90909091",
       providerReference: "555444",
       bookedAt: new Date(),
     });
@@ -864,7 +878,7 @@ describe("Shiprocket booking integration (service workflows)", () => {
       expect.objectContaining({
         operation: "getTracking",
         providerCode: "SHIPROCKET",
-        payload: expect.objectContaining({ providerBookingId: "SR-ORDER-3" }),
+        payload: expect.objectContaining({ providerBookingId: "90909091" }),
       }),
     );
   });

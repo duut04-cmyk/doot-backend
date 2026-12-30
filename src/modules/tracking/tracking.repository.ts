@@ -96,9 +96,7 @@ function mapRow(row: {
 }
 
 export class PrismaTrackingRepository implements ITrackingRepository {
-  async findLatestByDeliveryId(
-    deliveryId: string,
-  ): Promise<TrackingPointDto | null> {
+  async findLatestByDeliveryId(deliveryId: string): Promise<TrackingPointDto | null> {
     const row = await getPrismaClient().deliveryTrackingPoint.findFirst({
       where: { deliveryId },
       orderBy: { receivedAt: "desc" },
@@ -162,13 +160,9 @@ export class PrismaTrackingRepository implements ITrackingRepository {
         providerId: input.providerId,
         providerEventId: input.providerEventId ?? null,
         latitude:
-          input.latitude == null
-            ? null
-            : new PrismaNamespace.Decimal(input.latitude),
+          input.latitude == null ? null : new PrismaNamespace.Decimal(input.latitude),
         longitude:
-          input.longitude == null
-            ? null
-            : new PrismaNamespace.Decimal(input.longitude),
+          input.longitude == null ? null : new PrismaNamespace.Decimal(input.longitude),
         accuracyMeters: input.accuracyMeters ?? null,
         providerTimestamp: input.providerTimestamp ?? null,
         receivedAt: input.receivedAt,

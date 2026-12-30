@@ -44,6 +44,7 @@ export type AdminPaymentListItemDto = {
   gatewayOrderId: string | null;
   paidAt: string | null;
   createdAt: string;
+  isOperatorFinanceTest: boolean;
 };
 
 export type AdminPaymentListDto = {
@@ -76,6 +77,11 @@ export type AdminFinanceRefundDto = {
   status: RefundStatus;
   reasonCode: string | null;
   gatewayRefundId: string | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+  reconciliationAttempts: number;
+  lastReconciledAt: string | null;
+  nextReconciliationAt: string | null;
   requestedAt: string;
   processedAt: string | null;
 };
@@ -121,6 +127,7 @@ export type AdminPaymentDetailDto = {
   expiredAt: string | null;
   createdAt: string;
   updatedAt: string;
+  isOperatorFinanceTest: boolean;
   pricingBreakdown: AdminFinancePricingBreakdownDto | null;
   providerQuoteBooked: AdminProviderQuoteBookedDto | null;
   attempts: AdminFinanceAttemptDto[];

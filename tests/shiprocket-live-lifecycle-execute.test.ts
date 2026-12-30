@@ -13,6 +13,7 @@ vi.mock("../src/config/env.js", async (importOriginal) => {
       SHIPROCKET_ENABLED: true,
       SHIPROCKET_BOOKING_ENABLED: true,
       SHIPROCKET_PICKUP_LOCATION: "Doot Live Test Pickup",
+      SHIPROCKET_PROVIDER_COST_ABSORPTION_MAX_INR: "28",
     },
   };
 });
@@ -25,6 +26,7 @@ import { ProviderAdapterExecutor } from "../src/modules/provider/adapters/provid
 import { initializeProviderAdapters } from "../src/modules/provider/adapters/bootstrap.js";
 import { runShiprocketLiveLifecycle } from "../src/modules/provider/adapters/shiprocket/shiprocket-live-lifecycle-execute.lib.js";
 import {
+  SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
   SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE,
   SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
   ShiprocketLiveLifecycleGuardError,
@@ -329,6 +331,68 @@ describe("Shiprocket live lifecycle execute (mocked services)", () => {
     expect(summary.ok).toBe(true);
   });
 
+  it("book-only skips cancellation and completes inspect and track phases", async () => {
+    configureHappyPathMocks();
+    const seeded = await seedLiveExecuteDelivery();
+    const reportsRoot = await mkdtemp(join(tmpdir(), "sr-live-book-only-"));
+    const runId = `book-only-${randomUUID()}`;
+    const deps = buildDeps();
+    const cancelSpy = vi.spyOn(deps.cancellationService, "cancel");
+
+    const result = await runShiprocketLiveLifecycle(deps, {
+      dryRun: false,
+      runId,
+      reportsRoot,
+      deliveryId: seeded.deliveryId,
+      deliveryReference: seeded.deliveryReference,
+      confirmLiveHost: SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
+      confirmFirstLiveBook: SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
+      shiprocketEnabled: true,
+      shiprocketBookingEnabled: true,
+      pickupLocation: "Doot Live Test Pickup",
+      provider: liveProviderFor(seeded),
+      skipCancellation: true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.phases.map((p) => p.phase)).toEqual(
+      expect.arrayContaining(["book", "order_show", "tracking"]),
+    );
+    expect(result.phases.map((p) => p.phase)).not.toContain("cancel");
+    expect(result.phases.map((p) => p.phase)).not.toContain("cancel_gate");
+
+    expect(cancelSpy).not.toHaveBeenCalled();
+    const cancelCalls = executeMock.mock.calls.filter(
+      (call) => call[0]?.operation === "cancelBooking",
+    );
+    expect(cancelCalls).toHaveLength(0);
+  });
+
+  it("rejects book-only execute without first-live confirmation before mutations", async () => {
+    configureHappyPathMocks();
+    const seeded = await seedLiveExecuteDelivery();
+    const reportsRoot = await mkdtemp(join(tmpdir(), "sr-live-no-first-book-"));
+
+    await expect(
+      runShiprocketLiveLifecycle(buildDeps(), {
+        dryRun: false,
+        runId: "no-first-live-book",
+        reportsRoot,
+        deliveryId: seeded.deliveryId,
+        deliveryReference: seeded.deliveryReference,
+        confirmLiveHost: SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
+        shiprocketEnabled: true,
+        shiprocketBookingEnabled: true,
+        pickupLocation: "Doot Live Test Pickup",
+        provider: liveProviderFor(seeded),
+        skipCancellation: true,
+      }),
+    ).rejects.toThrow(ShiprocketLiveLifecycleGuardError);
+
+    expect(executeMock).not.toHaveBeenCalled();
+    expect(bookingRepo.bookings).toHaveLength(0);
+  });
+
   it("requires cancel confirmation before CancellationService.cancel", async () => {
     configureHappyPathMocks();
     const seeded = await seedLiveExecuteDelivery();
@@ -460,6 +524,7 @@ describe("Shiprocket live lifecycle execute (mocked services)", () => {
       deliveryId: seeded.deliveryId,
       deliveryReference: seeded.deliveryReference,
       confirmLiveHost: SHIPROCKET_LIVE_HOST_CONFIRM_PHRASE,
+      confirmFirstLiveBook: SHIPROCKET_FIRST_LIVE_BOOK_CONFIRM_PHRASE,
       confirmCancel: SHIPROCKET_LIVE_CANCEL_CONFIRM_PHRASE,
       shiprocketEnabled: true,
       shiprocketBookingEnabled: true,

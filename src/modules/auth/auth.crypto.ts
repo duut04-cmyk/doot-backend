@@ -89,10 +89,11 @@ export function getAccessTokenExpiresInSeconds(): number {
   return durationToSeconds(getAccessTokenExpiresIn());
 }
 
-export function generateAccessToken(userId: string): string {
+export function generateAccessToken(userId: string, sessionId?: string): string {
   const payload: AccessTokenPayload = {
     sub: userId,
     type: ACCESS_TOKEN_TYPE,
+    ...(sessionId ? { sid: sessionId } : {}),
   };
 
   return jwt.sign(payload, requireJwtAccessSecret(), {
@@ -112,6 +113,7 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
 
     const sub = "sub" in decoded ? decoded.sub : undefined;
     const type = "type" in decoded ? decoded.type : undefined;
+    const sid = "sid" in decoded ? decoded.sid : undefined;
 
     if (typeof sub !== "string" || sub.length === 0) {
       throw new AppError("Invalid or expired access token.", {
@@ -127,7 +129,18 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
       });
     }
 
-    return { sub, type: ACCESS_TOKEN_TYPE };
+    if (sid !== undefined && (typeof sid !== "string" || sid.length === 0)) {
+      throw new AppError("Invalid or expired access token.", {
+        statusCode: 401,
+        code: ErrorCodes.INVALID_ACCESS_TOKEN,
+      });
+    }
+
+    return {
+      sub,
+      type: ACCESS_TOKEN_TYPE,
+      ...(typeof sid === "string" ? { sid } : {}),
+    };
   } catch (error) {
     if (error instanceof AppError) {
       throw error;

@@ -14,7 +14,7 @@ export function resolveActivePaymentGatewayCode(): PaymentGatewayCode {
 export function assertPaymentGatewayReady(code: PaymentGatewayCode): void {
   if (code === "CASHFREE" && !isCashfreeConfigured()) {
     throw new AppError(
-      "Cashfree payment gateway is selected but sandbox credentials are not configured.",
+      "Cashfree payment gateway is selected but credentials are not configured for this environment.",
       {
         statusCode: 503,
         code: ErrorCodes.PAYMENT_GATEWAY_NOT_CONFIGURED,

@@ -1,6 +1,4 @@
 import { env } from "../../../../config/env.js";
-import { AppError } from "../../../../core/errors/app-error.js";
-import { ErrorCodes } from "../../../../core/errors/error-codes.js";
 import type { BookingRequest } from "../../contracts/booking.js";
 import type { NormalizedBookingResult } from "../../contracts/booking.js";
 import { ProviderAdapterError } from "../../contracts/provider-error.js";
@@ -11,9 +9,23 @@ import {
   SHIPROCKET_CREATE_ADHOC_ORDER_PATH,
   SHIPROCKET_ORDER_SHOW_PATH_PREFIX,
 } from "./shiprocket.constants.js";
-import { requireShiprocketCourierId } from "./shiprocket-metadata.util.js";
+import {
+  assertShiprocketBookingCourierAssignmentReady,
+  buildShiprocketAssignAwbRequestBody,
+  type ShiprocketAssignAwbMode,
+} from "./shiprocket-awb-courier-policy.js";
+import { reconcilePostAssignCourier } from "./shiprocket-post-assign-courier-reconciliation.js";
 import { resolveOrderShowProbeResult } from "./shiprocket-order-show.probe.js";
-import { confirmedShiprocketAwbCode } from "./shiprocket-order-show.parse.js";
+import {
+  confirmedShiprocketAwbCode,
+  parseShiprocketOrderShowDetails,
+} from "./shiprocket-order-show.parse.js";
+import {
+  parseShiprocketOrderShowAwbCharges,
+  shiprocketOrderShowChargesToJson,
+} from "./shiprocket-order-show-charges.parse.js";
+import { decimalToInrNumber } from "./shiprocket-provider-cost-absorption.js";
+import { logger } from "../../../../config/logger.js";
 import {
   bookingRequestChannelOrderId,
   type ShiprocketCreatedOrderSnapshot,
@@ -28,6 +40,7 @@ import {
   buildShiprocketAdhocOrderPayload,
   isStrictLiveShiprocketBooking,
 } from "./shiprocket-booking-payload.js";
+import { requireShiprocketPickupLocationForBooking } from "./shiprocket-pickup-location.js";
 import {
   extractShiprocketAssignAwb,
   shiprocketAssignAwbResponseSchema,
@@ -44,13 +57,7 @@ function assertBookingEnabled(): void {
       retryable: false,
     });
   }
-  const pickupLocation = env.SHIPROCKET_PICKUP_LOCATION;
-  if (!pickupLocation) {
-    throw new AppError("Shiprocket pickup location is not configured.", {
-      statusCode: 503,
-      code: ErrorCodes.PROVIDER_NOT_READY,
-    });
-  }
+  requireShiprocketPickupLocationForBooking();
 }
 
 function parseCreateOrderResponse(body: unknown): ShiprocketCreatedOrderSnapshot {
@@ -83,19 +90,44 @@ function returnBookedWithAwb(input: {
   awbCode: string;
   request: BookingRequest;
   ctx: AdapterExecutionContext;
-  courierId: number;
+  courierId: number | null;
+  assignedCourierId: string | null;
+  assignedCourierName: string | null;
+  assignMode: ShiprocketAssignAwbMode;
+  courierReconciliationStatus: string;
   channelOrderId: string;
+  orderShowBody?: unknown;
 }): NormalizedBookingResult {
-  const { created, awbCode, request, courierId, channelOrderId } = input;
+  const {
+    created,
+    awbCode,
+    request,
+    courierId,
+    assignedCourierId,
+    assignedCourierName,
+    assignMode,
+    courierReconciliationStatus,
+    channelOrderId,
+    orderShowBody,
+  } = input;
   const confirmedAwb = confirmedShiprocketAwbCode(awbCode);
   if (!confirmedAwb) {
     return unknownAfterOrderCreated({
       created,
       channelOrderId,
-      courierId,
+      courierId: courierId ?? undefined,
       reason: "Shiprocket AWB was present but failed validation.",
     });
   }
+
+  const charges = orderShowBody
+    ? parseShiprocketOrderShowAwbCharges(orderShowBody)
+    : null;
+  const freightAmount =
+    charges?.bookedFreightCandidate != null
+      ? decimalToInrNumber(charges.bookedFreightCandidate)
+      : null;
+
   return {
     success: true,
     outcome: "BOOKED",
@@ -114,14 +146,32 @@ function returnBookedWithAwb(input: {
           vehicleType: null,
         }
       : null,
-    amount: null,
+    amount:
+      freightAmount != null
+        ? { amount: freightAmount, currency: "INR" as const }
+        : null,
     reason: null,
     metadata: {
       shiprocketOrderId: created.orderId,
       shiprocketShipmentId: created.shipmentId,
       shiprocketAwbCode: confirmedAwb,
-      shiprocketCourierId: courierId,
+      ...(courierId != null ? { shiprocketCourierId: courierId } : {}),
+      ...(assignedCourierId ? { shiprocketAssignedCourierId: assignedCourierId } : {}),
+      ...(assignedCourierName
+        ? { shiprocketAssignedCourierName: assignedCourierName }
+        : {}),
+      shiprocketAssignMode: assignMode,
+      shiprocketCourierReconciliationStatus: courierReconciliationStatus,
       shiprocketChannelOrderId: channelOrderId,
+      ...(charges
+        ? {
+            shiprocketOrderShowCharges: shiprocketOrderShowChargesToJson(charges),
+            shiprocketProviderCostSource: charges.bookedFreightSource,
+          }
+        : {
+            shiprocketOrderShowCharges: null,
+            shiprocketProviderCostSource: null,
+          }),
     },
   };
 }
@@ -171,10 +221,19 @@ export class ShiprocketBookingService {
     assertBookingEnabled();
 
     const channelOrderId = bookingRequestChannelOrderId(request);
-    const courierId = requireShiprocketCourierId({
+    const assignment = assertShiprocketBookingCourierAssignmentReady({
       providerMetadata: request.providerMetadata,
       providerQuoteId: request.providerQuoteId,
     });
+    logger.info(
+      {
+        requestId: ctx.requestId,
+        assignMode: assignment.assignMode,
+        policy: assignment.policy,
+        hasQuoteCourierId: assignment.courierId != null,
+      },
+      "shiprocket_awb_assignment_policy",
+    );
 
     const token = await this.auth.getBearerToken({
       config: ctx.config,
@@ -192,7 +251,8 @@ export class ShiprocketBookingService {
       ctx,
       token,
       created,
-      courierId,
+      courierId: assignment.courierId,
+      assignMode: assignment.assignMode,
       channelOrderId,
     });
   }
@@ -294,10 +354,12 @@ export class ShiprocketBookingService {
     ctx: AdapterExecutionContext;
     token: string;
     created: ShiprocketCreatedOrderSnapshot;
-    courierId: number;
+    courierId: number | null;
+    assignMode: ShiprocketAssignAwbMode;
     channelOrderId: string;
   }): Promise<NormalizedBookingResult> {
-    const { request, ctx, token, created, courierId, channelOrderId } = input;
+    const { request, ctx, token, created, courierId, assignMode, channelOrderId } =
+      input;
 
     let orderSnapshot = created;
 
@@ -309,14 +371,19 @@ export class ShiprocketBookingService {
         request,
         ctx,
         courierId,
+        assignedCourierId: null,
+        assignedCourierName: null,
+        assignMode,
+        courierReconciliationStatus: "NOT_APPLICABLE",
         channelOrderId,
       });
     }
 
-    const awbBody = {
-      shipment_id: Number.parseInt(orderSnapshot.shipmentId, 10),
-      courier_id: courierId,
-    };
+    const awbBody = buildShiprocketAssignAwbRequestBody({
+      shipmentId: orderSnapshot.shipmentId,
+      courierId,
+      assignMode,
+    });
 
     let assignResponse;
     try {
@@ -337,7 +404,7 @@ export class ShiprocketBookingService {
         return unknownAfterOrderCreated({
           created: orderSnapshot,
           channelOrderId,
-          courierId,
+          courierId: courierId ?? undefined,
           reason: "Shiprocket order exists but AWB assignment could not be confirmed.",
         });
       }
@@ -348,7 +415,7 @@ export class ShiprocketBookingService {
       return unknownAfterOrderCreated({
         created: orderSnapshot,
         channelOrderId,
-        courierId,
+        courierId: courierId ?? undefined,
         reason: "Shiprocket order created but AWB assignment could not be confirmed.",
         assignHttpStatus: assignResponse.status,
       });
@@ -358,7 +425,7 @@ export class ShiprocketBookingService {
       return unknownAfterOrderCreated({
         created: orderSnapshot,
         channelOrderId,
-        courierId,
+        courierId: courierId ?? undefined,
         reason: "Shiprocket order created but AWB assignment failed.",
         assignHttpStatus: assignResponse.status,
       });
@@ -391,9 +458,32 @@ export class ShiprocketBookingService {
       return unknownAfterOrderCreated({
         created: orderSnapshot,
         channelOrderId,
-        courierId,
+        courierId: courierId ?? undefined,
         reason:
           "Shiprocket AWB assignment was acknowledged but the AWB is not yet confirmed.",
+      });
+    }
+
+    const orderShow = await this.loadOrderShowRaw(channelOrderId, ctx);
+    const orderShowDetails = orderShow
+      ? parseShiprocketOrderShowDetails(orderShow.body)
+      : null;
+    const reconciliation = reconcilePostAssignCourier({
+      assignMode,
+      providerMetadata: request.providerMetadata,
+      orderShow: orderShowDetails,
+    });
+
+    if (
+      assignMode === "PROVIDER_DEFAULT_OMIT_COURIER_ID" &&
+      (reconciliation.status === "AMBIGUOUS_COURIER_ASSIGNMENT" ||
+        reconciliation.status === "ASSIGNED_COURIER_UNKNOWN")
+    ) {
+      return unknownAfterOrderCreated({
+        created: orderSnapshot,
+        channelOrderId,
+        courierId: courierId ?? undefined,
+        reason: reconciliation.message ?? reconciliation.status,
       });
     }
 
@@ -403,8 +493,37 @@ export class ShiprocketBookingService {
       request,
       ctx,
       courierId,
+      assignedCourierId: reconciliation.assignedCourierId,
+      assignedCourierName: reconciliation.assignedCourierName,
+      assignMode,
+      courierReconciliationStatus: reconciliation.status,
       channelOrderId,
+      orderShowBody: orderShow?.body,
     });
+  }
+
+  private async loadOrderShowRaw(
+    channelOrderId: string,
+    ctx: AdapterExecutionContext,
+  ): Promise<{ body: unknown } | null> {
+    const response = await shiprocketAuthenticatedReadRequest({
+      http: this.http,
+      auth: this.auth,
+      config: ctx.config,
+      requestId: ctx.requestId,
+      operation: "getBooking",
+      resourceLabel: "order",
+      allowErrorResponseBody: true,
+      request: {
+        method: "GET",
+        path: `${SHIPROCKET_ORDER_SHOW_PATH_PREFIX}${encodeURIComponent(channelOrderId)}`,
+        headers: SHIPROCKET_JSON_READ_HEADERS,
+      },
+    });
+    if (response.status < 200 || response.status >= 300) {
+      return null;
+    }
+    return { body: response.data };
   }
 }
 

@@ -307,17 +307,15 @@ describe("admin-panel provider BFF handlers", () => {
   });
 
   it("forwards status PATCH to the admin providers backend path", async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        jsonResponse(
-          {
-            success: true,
-            data: { ...sampleProviderDetail, status: "SUSPENDED", enabled: false },
-          },
-          200,
-        ),
-      );
+    const fetch = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          success: true,
+          data: { ...sampleProviderDetail, status: "SUSPENDED", enabled: false },
+        },
+        200,
+      ),
+    );
     const deps = { fetch, parse: parseBackendJson };
 
     const body = { status: "SUSPENDED" as const, enabled: false };

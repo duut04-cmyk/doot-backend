@@ -47,31 +47,44 @@ Required to start the HTTP server today:
 
 ### Production deployment (`NODE_ENV=production`)
 
+See `docs/phase27-production-operations-and-release-runbook.md` for the full production checklist, environment/secret-manager requirements, migration/backup runbook, monitoring, incident/rollback procedures, and release-approval gates.
+
+Phase 24+ waitlist delivery is direct: confirmation emails are attempted after the registration transaction commits; campaign start/retry delivers immediately from an authenticated admin request; there is no confirmation-email worker, campaign worker, or operational-polling worker. Runtime registration/confirmation-email toggles are persisted Admin controls (`PlatformRuntimeSetting`), while `WAITLIST_LAUNCH_ENABLED` is the deployment launch gate. Production requirements include `DATABASE_URL`, `DIRECT_URL` (migrations), `RESEND_API_KEY`, `EMAIL_FROM` or `RESEND_FROM_EMAIL`, exact HTTPS `FRONTEND_URL`/`ADMIN_FRONTEND_URL`, and `WAITLIST_LAUNCH_ENABLED=true` only after approval. Run `prisma migrate deploy` (38 migrations) through an approved migration role; the server never auto-migrates.
+
 The server **refuses to start** in production when development-only settings are active. Configure real integrations instead of `.env.example` defaults.
 
-| Variable                       | Production requirement                                                               |
-| ------------------------------ | ------------------------------------------------------------------------------------ |
-| `PAYMENT_GATEWAY`              | Must be `cashfree` (not `stub`) with `CASHFREE_ENABLED=true` and sandbox credentials |
-| `SMS_PROVIDER`                 | Must be `msg91` or `twilio` with full credentials (not `mock`)                       |
-| `ENABLE_MOCK_PROVIDER_ADAPTER` | Must be `false`                                                                      |
-| `ENABLE_DEV_DELIVERY_SIMULATE` | Must be `false`                                                                      |
-| `EXPOSE_OTP_FOR_CERTIFICATION` | Must be `false`                                                                      |
-| `ORCHESTRATION_MOCK_ONLY`      | Must be `false`                                                                      |
-| `SMS_OTP_RECIPIENT_OVERRIDE`   | Must be unset                                                                        |
-| `SHIPROCKET_BOOKING_ENABLED`   | Keep `false` until booking is explicitly approved                                    |
+| Variable                       | Production requirement                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `PAYMENT_GATEWAY`              | Must be `cashfree` (not `stub`) with `CASHFREE_ENABLED=true`, `CASHFREE_ENVIRONMENT=production`, and production credentials |
+| `SMS_PROVIDER`                 | Must be `msg91` or `twilio` with full credentials (not `mock`)                                                              |
+| `ENABLE_MOCK_PROVIDER_ADAPTER` | Must be `false`                                                                                                             |
+| `ENABLE_DEV_DELIVERY_SIMULATE` | Must be `false`                                                                                                             |
+| `EXPOSE_OTP_FOR_CERTIFICATION` | Must be `false`                                                                                                             |
+| `ORCHESTRATION_MOCK_ONLY`      | Must be `false`                                                                                                             |
+| `SMS_OTP_RECIPIENT_OVERRIDE`   | Must be unset                                                                                                               |
+| `SHIPROCKET_BOOKING_ENABLED`   | Keep `false` until booking is explicitly approved                                                                           |
 
 Local and test environments (`NODE_ENV=development` or `test`) may keep stub payment, mock SMS, and certification flags as documented in `.env.example`.
 
 **Staging on a public URL:** A service running with `NODE_ENV=development` (or `test`) does **not** receive the production startup safeguards above. Do not lower `NODE_ENV` on a production-like public host just to enable delivery simulation, mock providers, or stub payments. Use an **isolated staging** deployment (network or access controls, non-customer data) and treat it as non-production.
+
+### Local development database safety (`NODE_ENV=development`)
+
+Local development uses the isolated loopback PostgreSQL database `doot_pg_concurrency_test` on `127.0.0.1:5432` (credentials live only in ignored local config; never commit `.env` or print connection strings).
+
+- When `DATABASE_URL` / `DIRECT_URL` are set with `NODE_ENV=development`, startup rejects non-PostgreSQL or non-loopback hosts (only `localhost`, `127.0.0.1`, `::1` are allowed). This prevents an accidental `.env` from silently pointing the local Backend at a remote/shared database.
+- Development startup verifies the required authentication tables (`User`, `RefreshToken`, `RefreshSession`, `RefreshRotation`) exist before listening. Missing-table/schema issues fail clearly at startup (and `/ready` reports `database.authSchemaReady: false` with 503) instead of only failing at login. The server never runs migrations automatically.
+- Staging/production deployments use `NODE_ENV=production` with their own environment configuration and are not subject to the loopback-only development check.
+- `TEST_DATABASE_URL` is only for explicitly approved disposable local-database tests; test helpers independently reject non-local hosts. Never point local development `.env` at shared or production databases.
 
 ### Supabase PostgreSQL
 
 - `DATABASE_URL` — pooled runtime URL (Supabase pooler, typically port `6543`, often with `?pgbouncer=true`)
 - `DIRECT_URL` — direct (non-pooled) URL for Prisma Migrate (host like `db.<project-ref>.supabase.co:5432`)
 
-Do not log these values. The HTTP server starts even if the database is unavailable; connect explicitly when features need Prisma.
+Do not log these values. In production/staging the HTTP server starts even if the database is unavailable and connects lazily when features need Prisma; in development startup checks the local loopback auth schema as described above.
 
-Apply auth schema migrations after credentials are valid:
+Apply auth schema migrations after credentials are valid (manually, through the approved environment process; the server never auto-migrates):
 
 ```bash
 npx prisma migrate deploy

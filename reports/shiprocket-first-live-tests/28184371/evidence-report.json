@@ -1,0 +1,233 @@
+{
+  "runId": "28184371",
+  "startedAt": "2026-11-15T08:27:06.333Z",
+  "git": {
+    "branch": "integration",
+    "head": "5864426b4d505b6283973315116ecd3b697e2fcc"
+  },
+  "preflight": {
+    "config": {
+      "nodeEnv": "development",
+      "shiprocketEnabled": true,
+      "shiprocketBookingEnabled": false,
+      "shiprocketWebhookEnabled": true,
+      "operationalPollingEnabled": false,
+      "pickupLocationConfigured": false,
+      "pickupLocationLength": null,
+      "awbCourierPolicy": "REQUIRE_QUOTE_COURIER_ID",
+      "authEmailConfigured": true,
+      "authPasswordConfigured": true,
+      "webhookTokenConfigured": true,
+      "googleGeocodingConfigured": true,
+      "apiBaseUrlHost": "apiv2.shiprocket.in"
+    },
+    "fixture": {
+      "id": "moh70-chd22",
+      "label": "Mohali Sector 70 → Chandigarh Sector 22",
+      "pickup": {
+        "query": "Sector 70, Mohali, Punjab, India",
+        "latitude": 30.6961314,
+        "longitude": 76.7158492,
+        "addressText": "Sector 70, Sahibzada Ajit Singh Nagar, Punjab 160071, India",
+        "postalCode": "160071",
+        "city": "Sahibzada Ajit Singh Nagar",
+        "state": "Punjab"
+      },
+      "drop": {
+        "query": "Sector 22, Chandigarh, India",
+        "latitude": 30.7320385,
+        "longitude": 76.77263339999999,
+        "addressText": "Sector 22, Chandigarh, India",
+        "postalCode": "160022",
+        "city": "Chandigarh",
+        "state": "Chandigarh"
+      },
+      "parcel": {
+        "packageType": "OTHER",
+        "weightKg": 1,
+        "lengthCm": 10,
+        "widthCm": 10,
+        "heightCm": 10,
+        "quantity": 1
+      }
+    },
+    "wallet": {
+      "balanceAmount": 500,
+      "currency": "INR"
+    },
+    "diagnostics": {
+      "routeId": "moh70-chd22",
+      "shiprocketPostcodesUsed": {
+        "pickup": "160071",
+        "delivery": "160022"
+      },
+      "quote": {
+        "available": true,
+        "amountInr": 105,
+        "estimatedDeliveryMinutes": 15,
+        "providerQuoteId": "Shiprocket Quick-0",
+        "courierName": "Shiprocket Quick"
+      },
+      "productionOutcome": {
+        "status": "INELIGIBLE",
+        "signals": {
+          "providerId": "1db3f2a4-fadf-42b9-9d46-302ef656f843",
+          "providerCode": "SHIPROCKET",
+          "providerServiceId": null,
+          "providerServiceCode": null,
+          "serviceability": {
+            "serviceable": true,
+            "providerReference": null,
+            "reason": null,
+            "availableServices": [],
+            "checkedAt": "2026-11-15T08:27:12.077Z"
+          },
+          "availability": {
+            "known": false,
+            "available": false,
+            "availableDriverCount": null,
+            "drivers": null,
+            "checkedAt": "2026-11-15T08:27:12.078Z",
+            "reason": "Driver availability not provided by Shiprocket hyperlocal"
+          },
+          "quote": {
+            "available": true,
+            "amount": {
+              "amount": 105,
+              "currency": "INR"
+            },
+            "providerQuoteId": "Shiprocket Quick-0",
+            "estimatedDeliveryAt": null,
+            "estimatedDeliveryMinutes": 15,
+            "breakdown": null,
+            "quotedAt": "2026-11-15T08:27:12.077Z",
+            "reason": null
+          },
+          "cancellationPolicy": {
+            "supported": true,
+            "allowedBeforePickup": true,
+            "allowedAfterPickup": false,
+            "fee": {
+              "type": "FIXED",
+              "amount": 49,
+              "currency": "INR"
+            },
+            "conditions": ["Prepaid bookings only", "Cancellation before pickup only"],
+            "policyKnown": true,
+            "source": "DUTT_CONFIG"
+          },
+          "compatibility": {
+            "weightCompatible": true,
+            "dimensionsCompatible": true,
+            "requirementsCompatible": true,
+            "scheduleCompatible": true
+          },
+          "warnings": [],
+          "providerMetadata": {
+            "shiprocketHyperlocalRate": {
+              "courier_name": "Shiprocket Quick",
+              "rates": 105,
+              "etd": "Nov 15, 2026",
+              "rto_rates": 105,
+              "etd_hours": 1,
+              "distance": 7.27
+            },
+            "shiprocketCourierName": "Shiprocket Quick",
+            "shiprocketPickupPostcode": "160071",
+            "shiprocketDeliveryPostcode": "160022",
+            "shiprocketPickupCity": "Sahibzada Ajit Singh Nagar",
+            "shiprocketPickupState": "Punjab",
+            "shiprocketDeliveryCity": "Chandigarh",
+            "shiprocketDeliveryState": "Chandigarh"
+          }
+        },
+        "exclusionReasons": ["SHIPROCKET_COURIER_ID_UNAVAILABLE"],
+        "eligibilityReasons": [],
+        "errorCategory": null,
+        "score": null,
+        "scoreBreakdown": null
+      },
+      "controlledDecision": {
+        "policy": "REQUIRE_QUOTE_COURIER_ID",
+        "serviceable": true,
+        "quoteAvailable": true,
+        "quoteSuccessful": true,
+        "hasValidCourierAssignmentId": false,
+        "normalOrchestrationBookable": false,
+        "normalExclusionReasons": ["SHIPROCKET_COURIER_ID_UNAVAILABLE"],
+        "allowsDefaultCourierAssign": false,
+        "bookableUnderConfiguredPolicy": false,
+        "warnings": []
+      },
+      "prerequisites": [
+        "SHIPROCKET_PICKUP_LOCATION is not configured.",
+        "Route is not bookable under current policy and production eligibility."
+      ]
+    }
+  },
+  "stages": [
+    {
+      "stage": "preflight",
+      "at": "2026-11-15T08:27:06.333Z",
+      "detail": {
+        "ok": true
+      }
+    }
+  ],
+  "errors": [
+    "SHIPROCKET_PICKUP_LOCATION is not configured.",
+    "Route is not bookable under current policy and production eligibility."
+  ],
+  "warnings": [
+    "Historical route comparison quotes are indicative only; this preflight used a fresh serviceability response."
+  ],
+  "providerApiCalls": [
+    {
+      "id": "38cfdfd2-610d-4065-830d-d626e1eee1d4",
+      "correlationId": "first-live-28184371-preflight",
+      "operation": "healthCheck",
+      "httpMethod": "GET",
+      "endpointPath": "/v1/external/account/details/wallet-balance",
+      "httpStatus": 200,
+      "success": true,
+      "providerOrderId": null,
+      "providerShipmentId": null,
+      "providerAwb": null,
+      "createdAt": "2026-11-15T08:27:10.983Z",
+      "requestPayload": null,
+      "responsePayload": {
+        "data": {
+          "balance_amount": "500"
+        }
+      }
+    },
+    {
+      "id": "750469ec-c8d8-40ef-a741-1cd51804b26e",
+      "correlationId": "first-live-28184371-preflight",
+      "operation": "checkServiceability",
+      "httpMethod": "GET",
+      "endpointPath": "/v1/external/courier/serviceability",
+      "httpStatus": 200,
+      "success": true,
+      "providerOrderId": null,
+      "providerShipmentId": null,
+      "providerAwb": null,
+      "createdAt": "2026-11-15T08:27:11.855Z",
+      "requestPayload": null,
+      "responsePayload": {
+        "data": [
+          {
+            "etd": "Nov 15, 2026",
+            "rates": 105,
+            "distance": 7.27,
+            "etd_hours": 1,
+            "rto_rates": 105,
+            "courier_name": "Shiprocket Quick"
+          }
+        ],
+        "status": true
+      }
+    }
+  ],
+  "providerWebhookEvents": []
+}

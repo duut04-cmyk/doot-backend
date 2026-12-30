@@ -2,13 +2,9 @@ import type { ProviderCapability } from "@prisma/client";
 import { isOrchestrationEligible } from "../provider/provider.readiness.js";
 import type { ProviderWithRelations } from "../provider/provider.repository.js";
 import { providerAdapterRegistry } from "../provider/adapters/provider-adapter-registry.js";
-import {
-  operationRequiresCapability,
-} from "../provider/adapters/provider-adapter.capabilities.js";
+import { operationRequiresCapability } from "../provider/adapters/provider-adapter.capabilities.js";
 
-export function isProviderBookingEligible(
-  provider: ProviderWithRelations,
-): boolean {
+export function isProviderBookingEligible(provider: ProviderWithRelations): boolean {
   if (provider.status !== "ACTIVE" || !provider.enabled) {
     return false;
   }
@@ -32,9 +28,7 @@ export function isProviderBookingEligible(
     provider.capabilities.map((item) => item.capability),
   );
 
-  if (
-    !operationRequiresCapability("createBooking", configuredCapabilities)
-  ) {
+  if (!operationRequiresCapability("createBooking", configuredCapabilities)) {
     return false;
   }
 
@@ -42,9 +36,7 @@ export function isProviderBookingEligible(
   return adapter?.supportsOperation("createBooking") ?? false;
 }
 
-export function providerSupportsQuote(
-  provider: ProviderWithRelations,
-): boolean {
+export function providerSupportsQuote(provider: ProviderWithRelations): boolean {
   const configuredCapabilities = new Set(
     provider.capabilities.map((item) => item.capability),
   );

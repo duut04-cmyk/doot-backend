@@ -97,10 +97,7 @@ export function applyCancellationPolicyEligibility(input: {
 }): string[] {
   const reasons = [...input.exclusionReasons];
 
-  if (
-    REQUIRE_KNOWN_CANCELLATION_POLICY &&
-    !input.policy.policyKnown
-  ) {
+  if (REQUIRE_KNOWN_CANCELLATION_POLICY && !input.policy.policyKnown) {
     if (!reasons.includes(EXCLUSION_REASONS.CANCELLATION_POLICY_UNKNOWN)) {
       reasons.push(EXCLUSION_REASONS.CANCELLATION_POLICY_UNKNOWN);
     }

@@ -143,8 +143,7 @@ export const authSwaggerComponents = {
           resetToken: {
             type: "string",
             example: "fake-reset-verification-token-placeholder",
-            description:
-              "Short-lived opaque token authorizing password reset only",
+            description: "Short-lived opaque token authorizing password reset only",
           },
           expiresAt: {
             type: "string",
@@ -168,8 +167,7 @@ export const authSwaggerComponents = {
     properties: {
       resetToken: {
         type: "string",
-        description:
-          "Opaque verification token returned by verify-password-reset-otp",
+        description: "Opaque verification token returned by verify-password-reset-otp",
         example: "fake-reset-verification-token-placeholder",
       },
       newPassword: {
@@ -205,13 +203,7 @@ export const authSwaggerComponents = {
           expiresIn: { type: "integer", example: 900 },
           user: publicUserSchema,
         },
-        required: [
-          "accessToken",
-          "refreshToken",
-          "tokenType",
-          "expiresIn",
-          "user",
-        ],
+        required: ["accessToken", "refreshToken", "tokenType", "expiresIn", "user"],
       },
     },
     required: ["success", "message", "data"],

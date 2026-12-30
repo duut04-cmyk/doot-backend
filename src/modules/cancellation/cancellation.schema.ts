@@ -10,7 +10,5 @@ export const cancelDeliveryBodySchema = z.object({
 export type CancelDeliveryBody = z.infer<typeof cancelDeliveryBodySchema>;
 
 export function hashCancelRequest(body: CancelDeliveryBody): string {
-  return createHash("sha256")
-    .update(JSON.stringify(body))
-    .digest("hex");
+  return createHash("sha256").update(JSON.stringify(body)).digest("hex");
 }

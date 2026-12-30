@@ -27,9 +27,6 @@ export async function loadAuthorizedDelivery(
 }
 
 export const defaultDeliveryAccess = {
-  loadAuthorizedDelivery: (
-    deliveryId: string,
-    userId: string,
-    role: UserRole,
-  ) => loadAuthorizedDelivery(deliveryRepository, deliveryId, userId, role),
+  loadAuthorizedDelivery: (deliveryId: string, userId: string, role: UserRole) =>
+    loadAuthorizedDelivery(deliveryRepository, deliveryId, userId, role),
 };

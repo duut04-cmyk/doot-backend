@@ -21,6 +21,7 @@ import {
   ORCHESTRATION_BLOCKED_STATUSES,
   ORCHESTRATION_RETRYABLE_STATUSES,
 } from "./orchestration.constants.js";
+import { isControlledFirstLiveOrchestrationOption } from "../provider/adapters/shiprocket/shiprocket-controlled-first-live.selection.js";
 import {
   isProviderOrchestrationCandidate,
   resolvePrimaryService,
@@ -53,6 +54,10 @@ import {
   runtimeSettingsService,
   type RuntimeSettingsService,
 } from "../runtime-settings/runtime-settings.service.js";
+import {
+  waitlistPricingPolicyResolver,
+  type WaitlistPricingPolicyResolver,
+} from "../waitlist/waitlist.pricing-policy.resolver.js";
 import {
   buildSelectionReason,
   compareScoredEvaluations,
@@ -89,6 +94,7 @@ export class OrchestrationService {
       15_000,
     private readonly bookingRepo: IBookingRepository = bookingRepository,
     private readonly runtimeSettings: RuntimeSettingsService = runtimeSettingsService,
+    private readonly waitlistPricing: WaitlistPricingPolicyResolver = waitlistPricingPolicyResolver,
   ) {}
 
   private orchestrationListLookup(): OrchestrationListLookup {
@@ -259,6 +265,22 @@ export class OrchestrationService {
       });
     }
 
+    const priorCompleted = await this.orchestrationRepo.findLatestCompletedByDeliveryId(
+      input.deliveryId,
+    );
+    if (
+      priorCompleted?.selectedOption &&
+      isControlledFirstLiveOrchestrationOption(priorCompleted.selectedOption)
+    ) {
+      throw new AppError(
+        "A controlled first-live selection exists for this delivery. Customer orchestration cannot replace it; use the operator controlled recovery path.",
+        {
+          statusCode: 403,
+          code: ErrorCodes.CONTROLLED_FIRST_LIVE_ORCHESTRATION_LOCKED,
+        },
+      );
+    }
+
     const attemptNumber = await this.orchestrationRepo.getNextAttemptNumber(
       input.deliveryId,
     );
@@ -294,6 +316,7 @@ export class OrchestrationService {
     try {
       const finalized = await this.runOrchestration({
         deliveryId: input.deliveryId,
+        customerId: deliveryRecord.customerId,
         delivery,
         request,
         requestId: input.requestId,
@@ -381,6 +404,7 @@ export class OrchestrationService {
 
   private async runOrchestration(input: {
     deliveryId: string;
+    customerId: string;
     delivery: ReturnType<typeof toDeliveryDetailDto>;
     request: OrchestrationRequestDto;
     requestId: string;
@@ -500,8 +524,13 @@ export class OrchestrationService {
       }
     }
 
-    const platformServiceFeePercent =
+    const regularPlatformServiceFeePercent =
       await this.runtimeSettings.getPlatformServiceFeePercent();
+    const pricingPolicy = await this.waitlistPricing.resolveForCustomerId({
+      customerId: input.customerId,
+      regularPlatformFeePercent: regularPlatformServiceFeePercent,
+    });
+    const platformServiceFeePercent = pricingPolicy.platformFeePercent;
 
     return this.deliveryRepo.withTransaction(async (tx) => {
       const persistedEvaluations = await this.orchestrationRepo.createEvaluations(

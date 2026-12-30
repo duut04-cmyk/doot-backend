@@ -11,6 +11,12 @@ import {
   periodPendingRefundWhere,
   periodSuccessfulRefundWhere,
 } from "./admin-finance.aggregation.js";
+import {
+  mergePaymentWhere,
+  mergeRefundWhere,
+  type AdminFinanceReportingScope,
+  DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+} from "./admin-finance.operator-test-scope.js";
 import { mergeRefundListWhere } from "./admin-finance.refund-list-filters.js";
 import { decimalToMoneyString } from "./admin-finance.money.js";
 import type {
@@ -35,6 +41,7 @@ export type ListPaymentsFilters = {
   search?: string;
   /** Resolved payment IDs when search is a UUID / PAY- hex prefix. */
   searchPaymentIds?: string[];
+  reportingScope?: AdminFinanceReportingScope;
 };
 
 export type ListRefundsFilters = {
@@ -46,6 +53,7 @@ export type ListRefundsFilters = {
   requestedToExclusive?: Date;
   activityFrom?: Date;
   activityToExclusive?: Date;
+  reportingScope?: AdminFinanceReportingScope;
 };
 
 export class AdminFinanceRepository {
@@ -55,7 +63,8 @@ export class AdminFinanceRepository {
     filters: ListPaymentsFilters,
   ): Promise<{ items: AdminPaymentListItemDto[]; total: number }> {
     const resolved = await this.resolvePaymentSearchFilters(filters);
-    const where = this.buildPaymentListWhere(resolved);
+    const scope = filters.reportingScope ?? DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE;
+    const where = mergePaymentWhere(this.buildPaymentListWhere(resolved), scope);
     const skip = (page - 1) * limit;
     const [rows, total] = await Promise.all([
       getPrismaClient().payment.findMany({
@@ -74,6 +83,7 @@ export class AdminFinanceRepository {
           gatewayOrderId: true,
           paidAt: true,
           createdAt: true,
+          isOperatorFinanceTest: true,
           delivery: {
             select: {
               reference: true,
@@ -100,6 +110,7 @@ export class AdminFinanceRepository {
         gatewayOrderId: row.gatewayOrderId,
         paidAt: row.paidAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
+        isOperatorFinanceTest: row.isOperatorFinanceTest,
       })),
     };
   }
@@ -131,50 +142,69 @@ export class AdminFinanceRepository {
     });
   }
 
-  async aggregatePaidCollections(window: FinanceWindow) {
+  async aggregatePaidCollections(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().payment.aggregate({
-      where: periodGrossCollectionWhere(window),
+      where: mergePaymentWhere(periodGrossCollectionWhere(window), scope),
       _count: { _all: true },
       _sum: { amount: true },
     });
   }
 
-  async aggregateLifetimePaidCollections() {
+  async aggregateLifetimePaidCollections(
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().payment.aggregate({
-      where: {
-        paidAt: { not: null },
-        status: { in: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] },
-      },
+      where: mergePaymentWhere(
+        {
+          paidAt: { not: null },
+          status: { in: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] },
+        },
+        scope,
+      ),
       _sum: { amount: true },
     });
   }
 
-  async aggregateSuccessfulRefunds(window: FinanceWindow) {
+  async aggregateSuccessfulRefunds(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().refund.aggregate({
-      where: periodSuccessfulRefundWhere(window),
+      where: mergeRefundWhere(periodSuccessfulRefundWhere(window), scope),
       _count: { _all: true },
       _sum: { amount: true },
     });
   }
 
-  async aggregateLifetimeSuccessfulRefunds() {
+  async aggregateLifetimeSuccessfulRefunds(
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().refund.aggregate({
-      where: { status: "SUCCESS" },
+      where: mergeRefundWhere({ status: "SUCCESS" }, scope),
       _sum: { amount: true },
     });
   }
 
-  async aggregatePendingRefundsInWindow(window: FinanceWindow) {
+  async aggregatePendingRefundsInWindow(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().refund.aggregate({
-      where: periodPendingRefundWhere(window),
+      where: mergeRefundWhere(periodPendingRefundWhere(window), scope),
       _count: { _all: true },
       _sum: { amount: true },
     });
   }
 
-  async aggregateFailedRefundsInWindow(window: FinanceWindow) {
+  async aggregateFailedRefundsInWindow(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().refund.aggregate({
-      where: periodFailedRefundWhere(window),
+      where: mergeRefundWhere(periodFailedRefundWhere(window), scope),
       _count: { _all: true },
       _sum: { amount: true },
     });
@@ -185,7 +215,8 @@ export class AdminFinanceRepository {
     limit: number,
     filters: ListRefundsFilters,
   ): Promise<{ items: AdminFinanceRefundDto[]; total: number }> {
-    const where = this.buildRefundListWhere(filters);
+    const scope = filters.reportingScope ?? DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE;
+    const where = mergeRefundWhere(this.buildRefundListWhere(filters), scope);
     const skip = (page - 1) * limit;
     const [rows, total] = await Promise.all([
       getPrismaClient().refund.findMany({
@@ -202,6 +233,11 @@ export class AdminFinanceRepository {
           status: true,
           reasonCode: true,
           gatewayRefundId: true,
+          failureCode: true,
+          failureMessage: true,
+          reconciliationAttempts: true,
+          lastReconciledAt: true,
+          nextReconciliationAt: true,
           requestedAt: true,
           processedAt: true,
           payment: {
@@ -218,50 +254,63 @@ export class AdminFinanceRepository {
     };
   }
 
-  async loadTimeseriesCollections(window: FinanceWindow) {
+  async loadTimeseriesCollections(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().payment.findMany({
-      where: periodGrossCollectionWhere(window),
+      where: mergePaymentWhere(periodGrossCollectionWhere(window), scope),
       select: { paidAt: true, amount: true },
     });
   }
 
-  async loadTimeseriesSuccessfulRefunds(window: FinanceWindow) {
+  async loadTimeseriesSuccessfulRefunds(
+    window: FinanceWindow,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
     return getPrismaClient().refund.findMany({
-      where: periodSuccessfulRefundWhere(window),
+      where: mergeRefundWhere(periodSuccessfulRefundWhere(window), scope),
       select: { processedAt: true, amount: true },
     });
   }
 
-  async loadReconciliationData(window: FinanceWindow | null, paymentLimit: number) {
-    const paymentWhere: Prisma.PaymentWhereInput = window
-      ? {
-          OR: [
-            { paidAt: { gte: window.from, lt: window.toExclusive } },
-            {
-              refunds: {
-                some: {
-                  OR: [
-                    {
-                      status: "SUCCESS",
-                      processedAt: { gte: window.from, lt: window.toExclusive },
-                    },
-                    {
-                      requestedAt: { gte: window.from, lt: window.toExclusive },
-                    },
-                  ],
+  async loadReconciliationData(
+    window: FinanceWindow | null,
+    paymentLimit: number,
+    scope: AdminFinanceReportingScope = DEFAULT_ADMIN_FINANCE_REPORTING_SCOPE,
+  ) {
+    const paymentWhere: Prisma.PaymentWhereInput = mergePaymentWhere(
+      window
+        ? {
+            OR: [
+              { paidAt: { gte: window.from, lt: window.toExclusive } },
+              {
+                refunds: {
+                  some: {
+                    OR: [
+                      {
+                        status: "SUCCESS",
+                        processedAt: { gte: window.from, lt: window.toExclusive },
+                      },
+                      {
+                        requestedAt: { gte: window.from, lt: window.toExclusive },
+                      },
+                    ],
+                  },
                 },
               },
-            },
-            {
-              ledger: {
-                some: {
-                  createdAt: { gte: window.from, lt: window.toExclusive },
+              {
+                ledger: {
+                  some: {
+                    createdAt: { gte: window.from, lt: window.toExclusive },
+                  },
                 },
               },
-            },
-          ],
-        }
-      : {};
+            ],
+          }
+        : {},
+      scope,
+    );
 
     const payments = await getPrismaClient().payment.findMany({
       where: paymentWhere,
@@ -377,6 +426,11 @@ export class AdminFinanceRepository {
     status: RefundStatus;
     reasonCode: string | null;
     gatewayRefundId: string | null;
+    failureCode: string | null;
+    failureMessage: string | null;
+    reconciliationAttempts: number;
+    lastReconciledAt: Date | null;
+    nextReconciliationAt: Date | null;
     requestedAt: Date;
     processedAt: Date | null;
     payment: { delivery: { reference: string } };
@@ -391,6 +445,11 @@ export class AdminFinanceRepository {
       status: row.status,
       reasonCode: row.reasonCode,
       gatewayRefundId: row.gatewayRefundId,
+      failureCode: row.failureCode,
+      failureMessage: row.failureMessage,
+      reconciliationAttempts: row.reconciliationAttempts,
+      lastReconciledAt: row.lastReconciledAt?.toISOString() ?? null,
+      nextReconciliationAt: row.nextReconciliationAt?.toISOString() ?? null,
       requestedAt: row.requestedAt.toISOString(),
       processedAt: row.processedAt?.toISOString() ?? null,
     };

@@ -1,12 +1,21 @@
+import type { DeliveryStatus } from "@prisma/client";
 import type { ProviderDeliveryLinkResolver } from "../../src/modules/provider/provider.delivery-link.js";
 import type {
   ShiprocketTrackingWebhookDeliveryLink,
   ShiprocketTrackingWebhookLinkInput,
 } from "../../src/modules/provider/provider.delivery-link.types.js";
+import {
+  evaluateShiprocketTrackingEligibility,
+  shiprocketWebhookMatchesBookingIdentity,
+} from "../../src/modules/provider/adapters/shiprocket/shiprocket-tracking-eligibility.js";
 import type { InMemoryBookingRepository } from "./in-memory-booking-repository.js";
+import type { InMemoryDeliveryRepository } from "./in-memory-delivery-repository.js";
 
 export class TestShiprocketDeliveryLinkResolver implements ProviderDeliveryLinkResolver {
-  constructor(private readonly bookingRepo: InMemoryBookingRepository) {}
+  constructor(
+    private readonly bookingRepo: InMemoryBookingRepository,
+    private readonly deliveryRepo: InMemoryDeliveryRepository,
+  ) {}
 
   async findDeliveryIdByProviderRefs(): Promise<string | null> {
     return null;
@@ -21,45 +30,41 @@ export class TestShiprocketDeliveryLinkResolver implements ProviderDeliveryLinkR
       providerId: string;
     }> = [];
 
-    for (const booking of this.bookingRepo.bookings.values()) {
-      if (booking.providerCode !== "SHIPROCKET" || booking.status !== "BOOKED") {
+    for (const booking of this.bookingRepo.bookings) {
+      const delivery = await this.deliveryRepo.findById(booking.deliveryId);
+      const deliveryStatus = (delivery?.status ?? "BOOKING") as DeliveryStatus;
+
+      const eligibility = evaluateShiprocketTrackingEligibility({
+        providerCode: booking.providerCode,
+        bookingStatus: booking.status,
+        deliveryStatus,
+        providerOrderId: booking.providerOrderId,
+        providerReference: booking.providerReference,
+        quoteSnapshot: booking.quoteSnapshot,
+      });
+      if (!eligibility.eligible) {
         continue;
       }
 
-      const metadata = booking.quoteSnapshot?.providerMetadata as
-        Record<string, unknown> | undefined;
-      const awb =
-        typeof metadata?.shiprocketAwbCode === "string"
-          ? metadata.shiprocketAwbCode
-          : null;
-
-      if (input.awb && awb === input.awb) {
-        matches.push({
-          deliveryId: booking.deliveryId,
-          bookingId: booking.id,
-          providerId: booking.providerId,
-        });
-      }
-
-      if (input.srOrderId && booking.providerOrderId === input.srOrderId) {
-        matches.push({
-          deliveryId: booking.deliveryId,
-          bookingId: booking.id,
-          providerId: booking.providerId,
-        });
-      }
-
       if (
-        input.orderId &&
-        input.orderId !== input.srOrderId &&
-        booking.providerOrderId === input.orderId
+        !shiprocketWebhookMatchesBookingIdentity({
+          webhook: {
+            awb: input.awb,
+            srOrderId: input.srOrderId,
+            orderId: input.orderId,
+          },
+          quoteSnapshot: booking.quoteSnapshot,
+          providerOrderId: booking.providerOrderId,
+        })
       ) {
-        matches.push({
-          deliveryId: booking.deliveryId,
-          bookingId: booking.id,
-          providerId: booking.providerId,
-        });
+        continue;
       }
+
+      matches.push({
+        deliveryId: booking.deliveryId,
+        bookingId: booking.id,
+        providerId: booking.providerId,
+      });
     }
 
     const byDelivery = new Map<string, (typeof matches)[number]>();

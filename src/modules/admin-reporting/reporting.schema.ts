@@ -77,7 +77,7 @@ export const feedbackReportingQuerySchema = reportingRangeQuerySchema.and(
     recentLimit: z.coerce
       .number()
       .int()
-      .nonnegative()
+      .positive()
       .max(MAX_FEEDBACK_RECENT_LIMIT)
       .default(DEFAULT_FEEDBACK_RECENT_LIMIT),
   }),

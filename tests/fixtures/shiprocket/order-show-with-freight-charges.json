@@ -1,0 +1,31 @@
+{
+  "data": {
+    "id": 16161616,
+    "channel_order_id": "DOOT-TEST-1",
+    "status": "NEW",
+    "status_code": 1,
+    "awb_code": "SR123456789IN",
+    "awb_data": {
+      "awb": "SR123456789IN",
+      "charges": {
+        "freight_charges": "120.00",
+        "applied_weight_amount": "120.00",
+        "charged_weight_amount": "",
+        "cod_charges": "0.00",
+        "freight_charges_rto": "",
+        "applied_weight_amount_rto": "",
+        "charged_weight_amount_rto": ""
+      }
+    },
+    "shipments": {
+      "id": 15151515,
+      "courier": "Shiprocket Quick",
+      "courier_id": 10,
+      "awb": "SR123456789IN",
+      "status": "AWB Assigned"
+    },
+    "others": {
+      "shipping_charges": "999.00"
+    }
+  }
+}

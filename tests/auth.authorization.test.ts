@@ -88,22 +88,12 @@ describe("Auth Part 5 authorization", () => {
     });
 
     const testRouter = express.Router();
-    testRouter.get(
-      "/customer",
-      authenticate,
-      requireRole("CUSTOMER"),
-      (_req, res) => {
-        res.status(200).json({ ok: true, surface: "customer" });
-      },
-    );
-    testRouter.get(
-      "/admin",
-      authenticate,
-      requireRole("ADMIN"),
-      (_req, res) => {
-        res.status(200).json({ ok: true, surface: "admin" });
-      },
-    );
+    testRouter.get("/customer", authenticate, requireRole("CUSTOMER"), (_req, res) => {
+      res.status(200).json({ ok: true, surface: "customer" });
+    });
+    testRouter.get("/admin", authenticate, requireRole("ADMIN"), (_req, res) => {
+      res.status(200).json({ ok: true, surface: "admin" });
+    });
 
     app.use("/api/v1/auth", authRouter);
     app.use("/__test__", testRouter);
@@ -298,6 +288,8 @@ describe("Auth Part 5 authorization", () => {
     });
     expect(login.data.user).not.toHaveProperty("passwordHash");
     expect(JSON.stringify(login)).not.toContain("passwordHash");
-    expect(JSON.stringify(login.data.user)).not.toMatch(/providerAccountId|otpHash|tokenHash/);
+    expect(JSON.stringify(login.data.user)).not.toMatch(
+      /providerAccountId|otpHash|tokenHash/,
+    );
   });
 });

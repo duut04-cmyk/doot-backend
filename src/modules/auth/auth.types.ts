@@ -18,6 +18,8 @@ export type AuthUserRole = UserRole;
 export type AccessTokenPayload = {
   sub: string;
   type: typeof ACCESS_TOKEN_TYPE;
+  /** Session family id for session-revocation-aware authentication. */
+  sid?: string;
 };
 
 export type AuthenticatedUser = {
@@ -158,6 +160,7 @@ export type UpdateUserData = {
 
 export type CreateRefreshTokenData = {
   userId: string;
+  familyId: string;
   tokenHash: string;
   expiresAt: Date;
 };
@@ -180,14 +183,16 @@ type UserPhoneFields = {
   phoneNumber: string | null;
 };
 
-export function toAuthenticatedUser(user: {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  status: UserStatus;
-  role: UserRole;
-} & UserPhoneFields): AuthenticatedUser {
+export function toAuthenticatedUser(
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    status: UserStatus;
+    role: UserRole;
+  } & UserPhoneFields,
+): AuthenticatedUser {
   return {
     id: user.id,
     name: user.name,
@@ -199,13 +204,15 @@ export function toAuthenticatedUser(user: {
   };
 }
 
-export function toPublicUserProfile(user: {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  role: UserRole;
-} & UserPhoneFields): PublicUserProfile {
+export function toPublicUserProfile(
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    role: UserRole;
+  } & UserPhoneFields,
+): PublicUserProfile {
   return {
     id: user.id,
     name: user.name,

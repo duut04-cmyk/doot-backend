@@ -8,14 +8,11 @@ import type {
 export class InMemoryTrackingRepository implements ITrackingRepository {
   points: TrackingPointDto[] = [];
 
-  async findLatestByDeliveryId(
-    deliveryId: string,
-  ): Promise<TrackingPointDto | null> {
+  async findLatestByDeliveryId(deliveryId: string): Promise<TrackingPointDto | null> {
     return (
       this.points
         .filter((item) => item.deliveryId === deliveryId)
-        .sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime())[0] ??
-      null
+        .sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime())[0] ?? null
     );
   }
 
@@ -40,8 +37,7 @@ export class InMemoryTrackingRepository implements ITrackingRepository {
     return (
       this.points.find(
         (item) =>
-          item.providerId === providerId &&
-          item.providerEventId === providerEventId,
+          item.providerId === providerId && item.providerEventId === providerEventId,
       ) ?? null
     );
   }

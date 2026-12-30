@@ -9,6 +9,7 @@ import { toCustomerOrchestrationResult } from "../orchestration/orchestration.ma
 import type { DeliveryRatingDto } from "../rating/rating.types.js";
 import type { TrackingPointDto } from "../tracking/tracking.repository.js";
 import type { ProviderBookingDto } from "../booking/booking.types.js";
+import { mapCustomerQuotePricingFields } from "../booking/booking.mapper.js";
 import type { DeliveryWithRelations } from "./delivery.repository.js";
 import { toPhoneResponse } from "../../core/phone/phone.js";
 import { decimalToNumber } from "./delivery.types.js";
@@ -57,6 +58,15 @@ function mapBooking(booking: ProviderBookingDto | null) {
   if (!booking) {
     return null;
   }
+  const metadata = booking.quoteSnapshot.providerMetadata ?? null;
+  const assignedCourierName =
+    metadata && typeof metadata.shiprocketAssignedCourierName === "string"
+      ? metadata.shiprocketAssignedCourierName
+      : null;
+  const awbCode =
+    metadata && typeof metadata.shiprocketAwbCode === "string"
+      ? metadata.shiprocketAwbCode
+      : null;
   return {
     id: booking.id,
     providerCode: booking.providerCode,
@@ -66,13 +76,27 @@ function mapBooking(booking: ProviderBookingDto | null) {
     providerOrderId: booking.providerOrderId,
     quote: {
       amount:
-        booking.bookedAmount ?? booking.quotedAmount ?? booking.quoteSnapshot.amount,
+        booking.quoteSnapshot.customerPayableAmount ??
+        booking.quotedAmount ??
+        booking.quoteSnapshot.amount,
       currency:
-        booking.bookedCurrency ??
         booking.quotedCurrency ??
+        booking.bookedCurrency ??
         booking.quoteSnapshot.currency,
+      ...mapCustomerQuotePricingFields(booking.quoteSnapshot),
     },
     bookedAt: booking.bookedAt?.toISOString() ?? null,
+    quotedAmount: booking.quotedAmount,
+    bookedAmount: booking.bookedAmount,
+    customerPayableAmount: booking.quoteSnapshot.customerPayableAmount ?? null,
+    absorptionDecision: booking.absorptionDecision,
+    providerCostVariance: booking.providerCostVariance,
+    absorbedAmount: booking.absorbedAmount,
+    providerCostSource: booking.providerCostSource,
+    providerCostVerifiedAt: booking.providerCostVerifiedAt?.toISOString() ?? null,
+    holdReason: booking.holdReason,
+    assignedCourierName,
+    awbCode,
   };
 }
 
@@ -157,6 +181,8 @@ function mapTracking(latest: TrackingPointDto | null, history: TrackingPointDto[
       eta: point.eta?.toISOString() ?? null,
       trackingUrl: point.trackingUrl,
       receivedAt: point.receivedAt.toISOString(),
+      source: point.source,
+      preConfirmationObservation: point.metadata?.preConfirmationObservation === true,
     })),
   };
 }

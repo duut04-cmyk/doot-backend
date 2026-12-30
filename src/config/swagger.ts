@@ -31,6 +31,8 @@ import {
 } from "../modules/provider/provider.swagger.js";
 import { settingsSwaggerPaths } from "../modules/settings/settings.swagger.js";
 import { testSmsSwaggerPaths } from "../modules/test-sms/test-sms.swagger.js";
+import { waitlistSwaggerPaths } from "../modules/waitlist/waitlist.swagger.js";
+import { waitlistAdminSwaggerPaths } from "../modules/waitlist/waitlist.admin.swagger.js";
 
 const healthPaths = {
   "/api/v1/health": {
@@ -82,6 +84,11 @@ export function buildOpenApiDocument() {
     tags: [
       { name: "Health", description: "Service health" },
       { name: "Auth", description: "Authentication" },
+      { name: "Waitlist", description: "Public launch waitlist registration" },
+      {
+        name: "Admin Waitlist",
+        description: "Admin waitlist management and launch campaigns",
+      },
       { name: "Deliveries", description: "Customer delivery foundation" },
       {
         name: "Admin Providers",
@@ -104,6 +111,8 @@ export function buildOpenApiDocument() {
     paths: {
       ...healthPaths,
       ...authSwaggerPaths,
+      ...waitlistSwaggerPaths,
+      ...waitlistAdminSwaggerPaths,
       ...deliverySwaggerPaths,
       ...orchestrationSwaggerPaths,
       ...bookingSwaggerPaths,

@@ -77,8 +77,27 @@ export type DeliveryHistoryDetail = {
     status: string;
     providerReference: string | null;
     providerOrderId: string | null;
-    quote: { amount: number; currency: string };
+    quote: {
+      amount: number;
+      currency: string;
+      providerQuoteAmount?: number;
+      platformFeePercent?: number;
+      platformFeeAmount?: number;
+      gstAmount?: number;
+      customerPayableAmount?: number;
+    };
     bookedAt: string | null;
+    quotedAmount: number | null;
+    bookedAmount: number | null;
+    customerPayableAmount: number | null;
+    absorptionDecision: string | null;
+    providerCostVariance: number | null;
+    absorbedAmount: number | null;
+    providerCostSource: string | null;
+    providerCostVerifiedAt: string | null;
+    holdReason: string | null;
+    assignedCourierName: string | null;
+    awbCode: string | null;
   } | null;
   driver: Record<string, unknown>;
   tracking: {
@@ -100,6 +119,8 @@ export type DeliveryHistoryDetail = {
       eta: string | null;
       trackingUrl: string | null;
       receivedAt: string;
+      source?: string | null;
+      preConfirmationObservation?: boolean;
     }>;
   };
   cancellation: {

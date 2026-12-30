@@ -12,11 +12,7 @@ export function requireRole(...allowedRoles: UserRole[]) {
     throw new Error("requireRole requires at least one role");
   }
 
-  return function authorize(
-    req: Request,
-    _res: Response,
-    next: NextFunction,
-  ): void {
+  return function authorize(req: Request, _res: Response, next: NextFunction): void {
     try {
       if (!req.user) {
         throw new AppError("Authentication required.", {
@@ -26,13 +22,10 @@ export function requireRole(...allowedRoles: UserRole[]) {
       }
 
       if (!allowedRoles.includes(req.user.role)) {
-        throw new AppError(
-          "You do not have permission to access this resource.",
-          {
-            statusCode: 403,
-            code: ErrorCodes.FORBIDDEN,
-          },
-        );
+        throw new AppError("You do not have permission to access this resource.", {
+          statusCode: 403,
+          code: ErrorCodes.FORBIDDEN,
+        });
       }
 
       next();

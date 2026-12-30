@@ -5,6 +5,8 @@ import { ProviderAdapterError } from "../../contracts/provider-error.js";
 import { SHIPROCKET_PROVIDER_CODE } from "./shiprocket.constants.js";
 import { digitsOnlyPhone } from "./shiprocket-metadata.util.js";
 import { buildShiprocketExternalOrderId } from "./shiprocket-order.util.js";
+import { assertShiprocketPickupLocationForAdhocPayload } from "./shiprocket-pickup-location.js";
+import { SHIPROCKET_LIVE_PRODUCTION_HOST } from "./shiprocket-live-lifecycle.guards.js";
 
 const SANDBOX_PIN_FALLBACK = 110001;
 const SANDBOX_PLACEHOLDER = "NA";
@@ -12,6 +14,10 @@ const SANDBOX_BILLING_EMAIL = "booking@doot.local";
 
 const INDIAN_POSTAL_CODE = /^\d{6}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INDIAN_MOBILE_TEN_DIGIT = /^[6-9]\d{9}$/;
+
+/** Outbound Shiprocket adhoc order only when `NODE_ENV=development` — never used in production. */
+export const SHIPROCKET_DEVELOPMENT_BOOKING_CONTACT_PHONE = "8699486836";
 
 export function isStrictLiveShiprocketBooking(
   environment: ProviderEnvironment,
@@ -137,20 +143,75 @@ function dimensionCm(value: number | null | undefined, fallback: number): number
   return value != null && value > 0 ? value : fallback;
 }
 
+function parseProductionContactPhone(
+  label: "Pickup" | "Delivery",
+  countryCode: string,
+  number: string,
+): number {
+  const trimmedNumber = number?.trim() ?? "";
+  const trimmedCountry = countryCode?.trim() ?? "";
+  if (!trimmedNumber || !trimmedCountry) {
+    validationError(`${label} contact phone is required for Shiprocket booking.`);
+  }
+  const digits = digitsOnlyPhone(trimmedCountry, trimmedNumber);
+  if (!INDIAN_MOBILE_TEN_DIGIT.test(digits)) {
+    validationError(
+      `${label} contact phone must be a valid 10-digit Indian mobile number.`,
+    );
+  }
+  return Number.parseInt(digits, 10);
+}
+
+/**
+ * Resolves billing (pickup) and shipping (delivery) phones for the Shiprocket
+ * adhoc payload only. Does not mutate the booking request or delivery records.
+ */
+export function shouldUseShiprocketDevContactOverride(): boolean {
+  if (!env.SHIPROCKET_BOOKING_DEV_CONTACT_OVERRIDE) {
+    return false;
+  }
+  if (env.NODE_ENV !== "development") {
+    return false;
+  }
+  try {
+    const host = new URL(env.SHIPROCKET_API_BASE_URL).hostname.toLowerCase();
+    if (host === SHIPROCKET_LIVE_PRODUCTION_HOST) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+export function resolveShiprocketBookingContactPhones(request: BookingRequest): {
+  billingPhone: number;
+  shippingPhone: number;
+} {
+  if (shouldUseShiprocketDevContactOverride()) {
+    const phone = Number.parseInt(SHIPROCKET_DEVELOPMENT_BOOKING_CONTACT_PHONE, 10);
+    return { billingPhone: phone, shippingPhone: phone };
+  }
+
+  return {
+    billingPhone: parseProductionContactPhone(
+      "Pickup",
+      request.pickup.contactPhoneCountryCode,
+      request.pickup.contactPhoneNumber,
+    ),
+    shippingPhone: parseProductionContactPhone(
+      "Delivery",
+      request.drop.contactPhoneCountryCode,
+      request.drop.contactPhoneNumber,
+    ),
+  };
+}
+
 export function buildShiprocketAdhocOrderPayload(input: {
   request: BookingRequest;
   strictLive: boolean;
 }): Record<string, unknown> {
-  const pickupLocation = env.SHIPROCKET_PICKUP_LOCATION;
-  if (!pickupLocation) {
-    throw new ProviderAdapterError({
-      providerCode: SHIPROCKET_PROVIDER_CODE,
-      operation: "createBooking",
-      category: "PROVIDER_VALIDATION_ERROR",
-      safeMessage: "Shiprocket pickup location is not configured.",
-      retryable: false,
-    });
-  }
+  const pickupLocation = assertShiprocketPickupLocationForAdhocPayload();
 
   const { request, strictLive } = input;
   const metadata = request.providerMetadata;
@@ -199,6 +260,8 @@ export function buildShiprocketAdhocOrderPayload(input: {
   const now = new Date();
   const orderDate = `${now.toISOString().slice(0, 10)} ${now.toISOString().slice(11, 16)}`;
   const subTotal = resolveSubTotalInr(request);
+  const { billingPhone, shippingPhone } =
+    resolveShiprocketBookingContactPhones(request);
 
   return {
     order_id: orderId,
@@ -211,13 +274,7 @@ export function buildShiprocketAdhocOrderPayload(input: {
     billing_state: billingLocality.state,
     billing_country: "India",
     billing_email: billingEmail,
-    billing_phone: Number.parseInt(
-      digitsOnlyPhone(
-        request.pickup.contactPhoneCountryCode,
-        request.pickup.contactPhoneNumber,
-      ),
-      10,
-    ),
+    billing_phone: billingPhone,
     shipping_is_billing: false,
     shipping_customer_name: request.drop.contactName.slice(0, 50),
     shipping_address: request.drop.addressText.slice(0, 200),
@@ -225,13 +282,7 @@ export function buildShiprocketAdhocOrderPayload(input: {
     shipping_pincode: shippingPincode,
     shipping_state: shippingLocality.state,
     shipping_country: "India",
-    shipping_phone: Number.parseInt(
-      digitsOnlyPhone(
-        request.drop.contactPhoneCountryCode,
-        request.drop.contactPhoneNumber,
-      ),
-      10,
-    ),
+    shipping_phone: shippingPhone,
     latitude: dropCoords.latitude,
     longitude: dropCoords.longitude,
     payment_method: "Prepaid",

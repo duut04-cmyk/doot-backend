@@ -5,6 +5,8 @@ import type {
   PasswordResetOtp,
   PasswordResetVerificationToken,
   Prisma,
+  RefreshRotation,
+  RefreshSession,
   RefreshToken,
   User,
 } from "@prisma/client";
@@ -20,8 +22,7 @@ import type {
 } from "./auth.types.js";
 
 export type AuthDbClient =
-  | Prisma.TransactionClient
-  | ReturnType<typeof getPrismaClient>;
+  Prisma.TransactionClient | ReturnType<typeof getPrismaClient>;
 
 const authenticatedUserSelect = {
   id: true,
@@ -39,9 +40,7 @@ export type AuthenticatedUserRecord = Prisma.UserGetPayload<{
 }>;
 
 export interface IAuthRepository {
-  withTransaction<T>(
-    fn: (tx: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T>;
+  withTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   findUserByEmail(email: string, client?: AuthDbClient): Promise<User | null>;
   findUserById(userId: string, client?: AuthDbClient): Promise<User | null>;
   findAuthenticatedUserById(
@@ -62,10 +61,7 @@ export interface IAuthRepository {
     userId: string,
     client?: AuthDbClient,
   ): Promise<EmailVerificationOtp | null>;
-  invalidateVerificationOtps(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  invalidateVerificationOtps(userId: string, client?: AuthDbClient): Promise<void>;
   createVerificationOtp(
     data: {
       userId: string;
@@ -78,6 +74,11 @@ export interface IAuthRepository {
     otpId: string,
     client?: AuthDbClient,
   ): Promise<EmailVerificationOtp>;
+  /** Atomically consume an unused, unexpired verification OTP. */
+  claimVerificationOtp(
+    otpId: string,
+    client?: AuthDbClient,
+  ): Promise<EmailVerificationOtp | null>;
   incrementVerificationOtpAttempts(
     otpId: string,
     client?: AuthDbClient,
@@ -90,11 +91,48 @@ export interface IAuthRepository {
     tokenHash: string,
     client?: AuthDbClient,
   ): Promise<RefreshToken | null>;
-  revokeRefreshToken(
+  /**
+   * Atomically revoke a still-active, unexpired token. Returns null if another
+   * request already claimed/revoked it or it expired.
+   */
+  claimRefreshToken(
     tokenId: string,
     client?: AuthDbClient,
-  ): Promise<RefreshToken>;
+  ): Promise<RefreshToken | null>;
+  revokeRefreshToken(tokenId: string, client?: AuthDbClient): Promise<RefreshToken>;
+  revokeRefreshTokenFamily(familyId: string, client?: AuthDbClient): Promise<void>;
   revokeAllRefreshTokens(userId: string, client?: AuthDbClient): Promise<void>;
+  createRefreshSession(
+    data: { id: string; userId: string },
+    client?: AuthDbClient,
+  ): Promise<RefreshSession>;
+  findRefreshSessionById(
+    id: string,
+    client?: AuthDbClient,
+  ): Promise<RefreshSession | null>;
+  /**
+   * Serializes refresh rotations and logout for one session family using a
+   * PostgreSQL `SELECT ... FOR UPDATE` row lock. Must run inside a transaction.
+   */
+  lockRefreshSessionForUpdate(
+    id: string,
+    client: AuthDbClient,
+  ): Promise<RefreshSession | null>;
+  revokeRefreshSession(id: string, client?: AuthDbClient): Promise<void>;
+  revokeAllRefreshSessions(userId: string, client?: AuthDbClient): Promise<void>;
+  createRefreshRotation(
+    data: { tokenHash: string; familyId: string; expiresAt: Date },
+    client?: AuthDbClient,
+  ): Promise<RefreshRotation>;
+  findRefreshRotationByTokenHash(
+    tokenHash: string,
+    client?: AuthDbClient,
+  ): Promise<RefreshRotation | null>;
+  deleteRefreshRotationsForFamily(
+    familyId: string,
+    client?: AuthDbClient,
+  ): Promise<void>;
+  cleanupExpiredRefreshRotations(now: Date, client?: AuthDbClient): Promise<void>;
   findLatestPasswordResetOtp(
     userId: string,
     client?: AuthDbClient,
@@ -103,10 +141,7 @@ export interface IAuthRepository {
     userId: string,
     client?: AuthDbClient,
   ): Promise<PasswordResetOtp | null>;
-  invalidatePasswordResetOtps(
-    userId: string,
-    client?: AuthDbClient,
-  ): Promise<void>;
+  invalidatePasswordResetOtps(userId: string, client?: AuthDbClient): Promise<void>;
   createPasswordResetOtp(
     data: CreatePasswordResetOtpData,
     client?: AuthDbClient,
@@ -276,6 +311,25 @@ export class AuthRepository implements IAuthRepository {
     });
   }
 
+  async claimVerificationOtp(
+    otpId: string,
+    client?: AuthDbClient,
+  ): Promise<EmailVerificationOtp | null> {
+    const db = this.db(client);
+    const result = await db.emailVerificationOtp.updateMany({
+      where: {
+        id: otpId,
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      data: { usedAt: new Date() },
+    });
+    if (result.count === 0) {
+      return null;
+    }
+    return db.emailVerificationOtp.findUnique({ where: { id: otpId } });
+  }
+
   incrementVerificationOtpAttempts(
     otpId: string,
     client?: AuthDbClient,
@@ -293,6 +347,7 @@ export class AuthRepository implements IAuthRepository {
     return this.db(client).refreshToken.create({
       data: {
         userId: data.userId,
+        familyId: data.familyId,
         tokenHash: data.tokenHash,
         expiresAt: data.expiresAt,
       },
@@ -303,25 +358,55 @@ export class AuthRepository implements IAuthRepository {
     tokenHash: string,
     client?: AuthDbClient,
   ): Promise<RefreshToken | null> {
-    return this.db(client).refreshToken.findFirst({
+    return this.db(client).refreshToken.findUnique({
       where: { tokenHash },
     });
   }
 
-  revokeRefreshToken(
+  async claimRefreshToken(
     tokenId: string,
     client?: AuthDbClient,
-  ): Promise<RefreshToken> {
+  ): Promise<RefreshToken | null> {
+    const now = new Date();
+    const result = await this.db(client).refreshToken.updateMany({
+      where: {
+        id: tokenId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { revokedAt: now },
+    });
+    if (result.count === 0) {
+      return null;
+    }
+    return this.db(client).refreshToken.findUnique({
+      where: { id: tokenId },
+    });
+  }
+
+  revokeRefreshToken(tokenId: string, client?: AuthDbClient): Promise<RefreshToken> {
     return this.db(client).refreshToken.update({
       where: { id: tokenId },
       data: { revokedAt: new Date() },
     });
   }
 
-  async revokeAllRefreshTokens(
-    userId: string,
+  async revokeRefreshTokenFamily(
+    familyId: string,
     client?: AuthDbClient,
   ): Promise<void> {
+    await this.db(client).refreshToken.updateMany({
+      where: {
+        familyId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+  }
+
+  async revokeAllRefreshTokens(userId: string, client?: AuthDbClient): Promise<void> {
     await this.db(client).refreshToken.updateMany({
       where: {
         userId,
@@ -330,6 +415,94 @@ export class AuthRepository implements IAuthRepository {
       data: {
         revokedAt: new Date(),
       },
+    });
+  }
+
+  createRefreshSession(
+    data: { id: string; userId: string },
+    client?: AuthDbClient,
+  ): Promise<RefreshSession> {
+    return this.db(client).refreshSession.create({
+      data: {
+        id: data.id,
+        userId: data.userId,
+      },
+    });
+  }
+
+  findRefreshSessionById(
+    id: string,
+    client?: AuthDbClient,
+  ): Promise<RefreshSession | null> {
+    return this.db(client).refreshSession.findUnique({
+      where: { id },
+    });
+  }
+
+  async lockRefreshSessionForUpdate(
+    id: string,
+    client: AuthDbClient,
+  ): Promise<RefreshSession | null> {
+    const rows = await this.db(client).$queryRaw<RefreshSession[]>`
+      SELECT "id", "userId", "revokedAt", "createdAt", "updatedAt"
+      FROM "RefreshSession"
+      WHERE "id" = ${id}::uuid
+      FOR UPDATE
+    `;
+    return rows[0] ?? null;
+  }
+
+  async revokeRefreshSession(id: string, client?: AuthDbClient): Promise<void> {
+    await this.db(client).refreshSession.updateMany({
+      where: { id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  async revokeAllRefreshSessions(userId: string, client?: AuthDbClient): Promise<void> {
+    await this.db(client).refreshSession.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  createRefreshRotation(
+    data: { tokenHash: string; familyId: string; expiresAt: Date },
+    client?: AuthDbClient,
+  ): Promise<RefreshRotation> {
+    return this.db(client).refreshRotation.create({
+      data: {
+        tokenHash: data.tokenHash,
+        familyId: data.familyId,
+        expiresAt: data.expiresAt,
+      },
+    });
+  }
+
+  findRefreshRotationByTokenHash(
+    tokenHash: string,
+    client?: AuthDbClient,
+  ): Promise<RefreshRotation | null> {
+    return this.db(client).refreshRotation.findUnique({
+      where: { tokenHash },
+    });
+  }
+
+  async deleteRefreshRotationsForFamily(
+    familyId: string,
+    client?: AuthDbClient,
+  ): Promise<void> {
+    await this.db(client).refreshRotation.deleteMany({
+      where: { familyId },
+    });
+  }
+
+  async cleanupExpiredRefreshRotations(
+    now: Date,
+    client?: AuthDbClient,
+  ): Promise<void> {
+    await this.db(client).refreshRotation.deleteMany({
+      where: { expiresAt: { lt: now } },
     });
   }
 

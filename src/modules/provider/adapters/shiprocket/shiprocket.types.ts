@@ -105,6 +105,61 @@ export const shiprocketOrderShowResponseSchema = z
   })
   .passthrough();
 
+export const shiprocketPickupLocationRowSchema = z
+  .object({
+    id: z.union([z.number(), z.string()]).optional(),
+    pickup_location: z.string().optional(),
+    pickup_code: z.string().optional(),
+    name: z.string().optional(),
+    address: z.string().optional(),
+    address_2: z.string().optional(),
+    city: z.string().optional(),
+    state: z.string().optional(),
+    country: z.string().optional(),
+    pin_code: z.union([z.string(), z.number()]).optional(),
+    email: z.string().optional(),
+    phone: z.union([z.string(), z.number()]).optional(),
+    lat: z.union([z.string(), z.number()]).optional(),
+    long: z.union([z.string(), z.number()]).optional(),
+    status: z.union([z.number(), z.string()]).optional(),
+  })
+  .passthrough();
+
+export type ShiprocketPickupLocationRow = z.infer<
+  typeof shiprocketPickupLocationRowSchema
+>;
+
+export const shiprocketPickupLocationsResponseSchema = z
+  .object({
+    data: z
+      .object({
+        shipping_address: z.array(shiprocketPickupLocationRowSchema).optional(),
+        allow_more: z.union([z.string(), z.boolean()]).optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+export const shiprocketAddPickupLocationRequestSchema = z.object({
+  pickup_location: z.string().min(1).max(36),
+  name: z.string().min(1).max(100),
+  email: z.string().email().max(100),
+  phone: z.union([z.string().regex(/^[6-9]\d{9}$/), z.number().int().positive()]),
+  address: z.string().min(1).max(80),
+  address_2: z.string().max(80).optional(),
+  city: z.string().min(1).max(50),
+  state: z.string().min(1).max(50),
+  country: z.string().min(1).max(50),
+  pin_code: z.union([z.string().regex(/^\d{6}$/), z.number().int()]),
+  lat: z.number().optional(),
+  long: z.number().optional(),
+});
+
+export type ShiprocketAddPickupLocationRequest = z.infer<
+  typeof shiprocketAddPickupLocationRequestSchema
+>;
+
 export const shiprocketTrackingResponseSchema = z
   .object({
     tracking_data: z.record(z.string(), z.unknown()).optional(),

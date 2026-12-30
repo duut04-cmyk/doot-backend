@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../core/errors/app-error.js";
 import { ErrorCodes } from "../../core/errors/error-codes.js";
@@ -19,6 +20,7 @@ import {
   EMAIL_VERIFICATION_OTP_EXPIRY_MINUTES,
   MAX_OTP_ATTEMPTS,
   OTP_RESEND_COOLDOWN_SECONDS,
+  REFRESH_ROTATION_TTL_MS,
 } from "./auth.constants.js";
 import { assertAppRegistrationEmail } from "./auth-registration-guard.js";
 import {
@@ -90,7 +92,10 @@ export class AuthService {
 
     const existing = await this.repository.findUserByEmail(email);
 
-    if (existing?.emailVerified) {
+    // Never overwrite credentials or OTP state of an existing account (verified
+    // or not) from an unauthenticated signup. The legitimate owner can recover
+    // via resend-otp or forgot-password, both of which prove email ownership.
+    if (existing) {
       throw new AppError("An account with this email already exists", {
         statusCode: 409,
         code: ErrorCodes.EMAIL_ALREADY_REGISTERED,
@@ -105,28 +110,7 @@ export class AuthService {
     let userId: string;
     let recipientName: string;
 
-    if (existing) {
-      const updated = await this.repository.withTransaction(async (tx) => {
-        const user = await this.repository.updateUser(
-          existing.id,
-          {
-            name,
-            phoneCountryCode,
-            phoneNumber,
-            passwordHash,
-          },
-          tx,
-        );
-        await this.repository.invalidateVerificationOtps(user.id, tx);
-        await this.repository.createVerificationOtp(
-          { userId: user.id, otpHash, expiresAt },
-          tx,
-        );
-        return user;
-      });
-      userId = updated.id;
-      recipientName = updated.name;
-    } else {
+    try {
       const created = await this.repository.withTransaction(async (tx) => {
         const user = await this.repository.createUser(
           {
@@ -146,6 +130,16 @@ export class AuthService {
       });
       userId = created.id;
       recipientName = created.name;
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        // Concurrent signup won the unique email constraint first.
+        throw new AppError("An account with this email already exists", {
+          statusCode: 409,
+          code: ErrorCodes.EMAIL_ALREADY_REGISTERED,
+          cause: error,
+        });
+      }
+      throw error;
     }
 
     await this.mailer.sendVerificationEmail({
@@ -230,10 +224,25 @@ export class AuthService {
       });
     }
 
-    await this.repository.withTransaction(async (tx) => {
-      await this.repository.markVerificationOtpUsed(record.id, tx);
+    const claimed = await this.repository.withTransaction(async (tx) => {
+      const claimedOtp = await this.repository.claimVerificationOtp(record.id, tx);
+      if (!claimedOtp) {
+        return false;
+      }
       await this.repository.updateUser(user.id, { emailVerified: true }, tx);
+      return true;
     });
+
+    if (!claimed) {
+      logger.info(
+        { userId: user.id, emailDomain: emailDomain(email) },
+        "verification failed",
+      );
+      throw new AppError(GENERIC_OTP_ERROR, {
+        statusCode: 400,
+        code: ErrorCodes.INVALID_VERIFICATION_CODE,
+      });
+    }
 
     logger.info(
       { userId: user.id, emailDomain: emailDomain(email) },
@@ -474,7 +483,7 @@ export class AuthService {
     const tokenHash = hashRefreshToken(rawToken);
     const existing = await this.repository.findRefreshTokenByHash(tokenHash);
 
-    if (!existing || existing.revokedAt || existing.expiresAt.getTime() <= Date.now()) {
+    if (!existing) {
       logger.info("refresh_failed");
       throw new AppError(GENERIC_REFRESH_ERROR, {
         statusCode: 401,
@@ -482,44 +491,183 @@ export class AuthService {
       });
     }
 
-    const user = await this.repository.findUserById(existing.userId);
-    if (!user || !user.emailVerified || user.status !== "ACTIVE") {
-      logger.info({ userId: existing.userId }, "refresh_failed");
+    const accessToken = generateAccessToken(existing.userId, existing.familyId);
+    const nextRefreshToken = generateRefreshToken();
+    const nextHash = hashRefreshToken(nextRefreshToken);
+    const expiresAt = buildRefreshTokenExpiry();
+    const rotationExpiresAt = new Date(Date.now() + REFRESH_ROTATION_TTL_MS);
+
+    type RefreshTransactionOutcome =
+      | { status: "rotated" }
+      | { status: "recently_rotated" }
+      | { status: "reuse_revoked" }
+      | { status: "session_revoked" }
+      | { status: "concurrent" }
+      | { status: "invalid" };
+
+    const outcome: RefreshTransactionOutcome = await this.repository.withTransaction(
+      async (tx) => {
+        // Serialize refresh/logout decisions on the session family. The row
+        // lock is released automatically on commit/rollback/connection loss;
+        // no external HTTP is performed while the transaction is open.
+        const session = await this.repository.lockRefreshSessionForUpdate(
+          existing.familyId,
+          tx,
+        );
+        if (session?.revokedAt) {
+          return { status: "session_revoked" };
+        }
+
+        // Re-read token state under the lock; the pre-lock lookup is only used
+        // to discover the session family id.
+        const current = await this.repository.findRefreshTokenByHash(tokenHash, tx);
+        if (!current || current.familyId !== existing.familyId) {
+          return { status: "invalid" };
+        }
+
+        const now = new Date();
+        if (current.revokedAt) {
+          const rotation = await this.repository.findRefreshRotationByTokenHash(
+            tokenHash,
+            tx,
+          );
+          const hasValidRecentRotation =
+            rotation !== null &&
+            rotation.familyId === current.familyId &&
+            rotation.status === "ROTATED" &&
+            rotation.expiresAt.getTime() > now.getTime();
+          if (hasValidRecentRotation) {
+            // A recently committed rotation marker only suppresses destructive
+            // reuse revocation for legitimate retries. It never returns
+            // replacement credentials; the caller receives 409 and old cookies.
+            return { status: "recently_rotated" };
+          }
+
+          // Genuine reuse (or replay after marker expiry): revoke inside this
+          // transaction so the family revocation commits atomically.
+          await this.repository.revokeRefreshSession(current.familyId, tx);
+          await this.repository.revokeRefreshTokenFamily(current.familyId, tx);
+          await this.repository.deleteRefreshRotationsForFamily(current.familyId, tx);
+          return { status: "reuse_revoked" };
+        }
+
+        if (current.expiresAt.getTime() <= now.getTime()) {
+          return { status: "invalid" };
+        }
+
+        const user = await this.repository.findUserById(current.userId, tx);
+        if (!user || !user.emailVerified || user.status !== "ACTIVE") {
+          return { status: "invalid" };
+        }
+
+        if (!session) {
+          // Compatibility for a token family created before session backfill.
+          try {
+            await this.repository.createRefreshSession(
+              { id: current.familyId, userId: current.userId },
+              tx,
+            );
+          } catch (error) {
+            if (!isUniqueConstraintError(error)) {
+              throw error;
+            }
+          }
+        }
+
+        await this.repository.cleanupExpiredRefreshRotations(now, tx);
+
+        // Atomic conditional claim plus replacement token and credential-free
+        // rotation marker commit together. A failed rotation rolls back all
+        // three writes together.
+        const claimed = await this.repository.claimRefreshToken(current.id, tx);
+        if (!claimed) {
+          return { status: "concurrent" };
+        }
+        await this.repository.createRefreshToken(
+          {
+            userId: current.userId,
+            familyId: current.familyId,
+            tokenHash: nextHash,
+            expiresAt,
+          },
+          tx,
+        );
+        await this.repository.createRefreshRotation(
+          {
+            tokenHash,
+            familyId: current.familyId,
+            expiresAt: rotationExpiresAt,
+          },
+          tx,
+        );
+        return { status: "rotated" };
+      },
+    );
+
+    const existingContext = {
+      userId: existing.userId,
+      familyId: existing.familyId,
+      tokenId: existing.id,
+    };
+
+    if (outcome.status === "rotated") {
+      logger.info({ userId: existing.userId }, "refresh_success");
+      return {
+        success: true,
+        message: "Token refreshed.",
+        data: {
+          accessToken,
+          refreshToken: nextRefreshToken,
+          tokenType: "Bearer",
+          expiresIn: getAccessTokenExpiresInSeconds(),
+        },
+      };
+    }
+
+    if (outcome.status === "recently_rotated") {
+      logger.warn(existingContext, "refresh_token_recent_rotation_retry");
+      logger.info("refresh_failed");
+      throw new AppError("Token refresh already in progress. Please retry.", {
+        statusCode: 409,
+        code: ErrorCodes.REFRESH_CONCURRENT,
+      });
+    }
+
+    if (outcome.status === "reuse_revoked") {
+      logger.warn(existingContext, "refresh_token_reuse_detected");
+      logger.info("refresh_failed");
       throw new AppError(GENERIC_REFRESH_ERROR, {
         statusCode: 401,
         code: ErrorCodes.INVALID_REFRESH_TOKEN,
       });
     }
 
-    const accessToken = generateAccessToken(user.id);
-    const nextRefreshToken = generateRefreshToken();
-    const nextHash = hashRefreshToken(nextRefreshToken);
-    const expiresAt = buildRefreshTokenExpiry();
-
-    await this.repository.withTransaction(async (tx) => {
-      await this.repository.revokeRefreshToken(existing.id, tx);
-      await this.repository.createRefreshToken(
-        {
-          userId: user.id,
-          tokenHash: nextHash,
-          expiresAt,
-        },
-        tx,
+    if (outcome.status === "session_revoked") {
+      logger.info(
+        { userId: existing.userId, familyId: existing.familyId },
+        "refresh_session_revoked",
       );
+      logger.info("refresh_failed");
+      throw new AppError(GENERIC_REFRESH_ERROR, {
+        statusCode: 401,
+        code: ErrorCodes.INVALID_REFRESH_TOKEN,
+      });
+    }
+
+    if (outcome.status === "concurrent") {
+      logger.warn(existingContext, "refresh_token_concurrent_claim_lost");
+      logger.info("refresh_failed");
+      throw new AppError("Token refresh already in progress. Please retry.", {
+        statusCode: 409,
+        code: ErrorCodes.REFRESH_CONCURRENT,
+      });
+    }
+
+    logger.info("refresh_failed");
+    throw new AppError(GENERIC_REFRESH_ERROR, {
+      statusCode: 401,
+      code: ErrorCodes.INVALID_REFRESH_TOKEN,
     });
-
-    logger.info({ userId: user.id }, "refresh_success");
-
-    return {
-      success: true,
-      message: "Token refreshed.",
-      data: {
-        accessToken,
-        refreshToken: nextRefreshToken,
-        tokenType: "Bearer",
-        expiresIn: getAccessTokenExpiresInSeconds(),
-      },
-    };
   }
 
   async logout(input: LogoutInput): Promise<AuthMessageResult> {
@@ -527,8 +675,8 @@ export class AuthService {
     const tokenHash = hashRefreshToken(rawToken);
     const existing = await this.repository.findRefreshTokenByHash(tokenHash);
 
-    if (existing && !existing.revokedAt) {
-      await this.repository.revokeRefreshToken(existing.id);
+    if (existing) {
+      await this.revokeRefreshFamily(existing.familyId);
       logger.info({ userId: existing.userId }, "logout");
     } else {
       logger.info("logout");
@@ -538,6 +686,20 @@ export class AuthService {
       success: true,
       message: "Logged out successfully.",
     };
+  }
+
+  /**
+   * Revokes a complete refresh-token family/session and its coordination
+   * markers. Locks the session row so logout/reuse revocation cannot interleave
+   * with an in-flight rotation.
+   */
+  private async revokeRefreshFamily(familyId: string): Promise<void> {
+    await this.repository.withTransaction(async (tx) => {
+      await this.repository.lockRefreshSessionForUpdate(familyId, tx);
+      await this.repository.revokeRefreshSession(familyId, tx);
+      await this.repository.revokeRefreshTokenFamily(familyId, tx);
+      await this.repository.deleteRefreshRotationsForFamily(familyId, tx);
+    });
   }
 
   async getCurrentUser(userId: string): Promise<MeResult> {
@@ -791,6 +953,7 @@ export class AuthService {
         return null;
       }
       await this.repository.revokeAllRefreshTokens(user.id, tx);
+      await this.repository.revokeAllRefreshSessions(user.id, tx);
       return used;
     });
 
@@ -811,15 +974,23 @@ export class AuthService {
   }
 
   private async issueSession(user: User, message: string): Promise<LoginResult> {
-    const accessToken = generateAccessToken(user.id);
+    const familyId = randomUUID();
+    const accessToken = generateAccessToken(user.id, familyId);
     const refreshToken = generateRefreshToken();
     const tokenHash = hashRefreshToken(refreshToken);
     const expiresAt = buildRefreshTokenExpiry();
 
-    await this.repository.createRefreshToken({
-      userId: user.id,
-      tokenHash,
-      expiresAt,
+    await this.repository.withTransaction(async (tx) => {
+      await this.repository.createRefreshSession({ id: familyId, userId: user.id }, tx);
+      await this.repository.createRefreshToken(
+        {
+          userId: user.id,
+          familyId,
+          tokenHash,
+          expiresAt,
+        },
+        tx,
+      );
     });
 
     logger.info({ userId: user.id }, "login_success");

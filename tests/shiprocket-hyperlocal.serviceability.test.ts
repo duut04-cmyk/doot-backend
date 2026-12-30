@@ -25,6 +25,7 @@ import { InMemoryShiprocketAuthRefreshLock } from "../src/modules/provider/adapt
 import { InMemoryProviderAuthTokenRepository } from "./helpers/in-memory-provider-auth-token.repository.js";
 import type { ProviderRuntimeConfig } from "../src/modules/provider/adapters/provider-config.types.js";
 import type { ServiceabilityRequest } from "../src/modules/provider/contracts/serviceability.js";
+import { SHIPROCKET_FIRST_LIVE_ROUTE_MOH70_CHD22 } from "../src/modules/provider/adapters/shiprocket/shiprocket-first-live-fixture.js";
 
 const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures/shiprocket");
 
@@ -337,5 +338,91 @@ describe("Shiprocket hyperlocal serviceability", () => {
     expect(result.candidates).toHaveLength(2);
     expect(result.serviceability.serviceable).toBe(true);
     expect(result.pickupPostcode).toBe("110001");
+  });
+
+  it("uses evidence PINs for moh70-chd22 coords when geocode returns other postcodes", async () => {
+    const loginFixture = JSON.parse(
+      readFileSync(join(fixtureDir, "auth-login-success.json"), "utf8"),
+    );
+    const serviceabilityFixture = JSON.parse(
+      readFileSync(join(fixtureDir, "hyperlocal-serviceability-success.json"), "utf8"),
+    );
+    const route = SHIPROCKET_FIRST_LIVE_ROUTE_MOH70_CHD22;
+
+    const geocodeFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            status: "OK",
+            results: [
+              {
+                address_components: [
+                  { long_name: "110001", short_name: "110001", types: ["postal_code"] },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    const geocoding = new GoogleGeocodingClient(geocodeFetch as typeof fetch);
+
+    let serviceabilityUrl = "";
+    const httpFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "POST" && url.includes("/auth/login")) {
+        return new Response(JSON.stringify(loginFixture), { status: 200 });
+      }
+      if (method === "GET" && url.includes("/courier/serviceability")) {
+        serviceabilityUrl = url;
+        return new Response(JSON.stringify(serviceabilityFixture), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { ProviderHttpClient } =
+      await import("../src/modules/provider/adapters/provider-http-client.js");
+    const http = new ProviderHttpClient(httpFetch as typeof fetch);
+    const auth = new ShiprocketAuthService(
+      http,
+      new InMemoryProviderAuthTokenRepository(),
+      new InMemoryShiprocketAuthRefreshLock(),
+    );
+    auth.clearCacheForTests();
+
+    const service = new ShiprocketHyperlocalServiceabilityService(
+      http,
+      auth,
+      geocoding,
+    );
+    const mohRequest: ServiceabilityRequest = {
+      ...baseRequest,
+      pickup: {
+        ...baseRequest.pickup,
+        latitude: route.pickup.latitude,
+        longitude: route.pickup.longitude,
+      },
+      drop: {
+        ...baseRequest.drop,
+        latitude: route.drop.latitude,
+        longitude: route.drop.longitude,
+      },
+    };
+    const result = await service.fetchRates(mohRequest, {
+      requestId: "req-hl-moh70",
+      config: runtimeConfig,
+    });
+
+    expect(result.pickupPostcode).toBe("160071");
+    expect(result.deliveryPostcode).toBe("160022");
+    expect(serviceabilityUrl).toContain("pickup_postcode=160071");
+    expect(serviceabilityUrl).toContain("delivery_postcode=160022");
+    expect(result.candidates[0]?.providerMetadata.shiprocketPickupPostcode).toBe(
+      "160071",
+    );
+    expect(result.candidates[0]?.providerMetadata.shiprocketDeliveryPostcode).toBe(
+      "160022",
+    );
+    expect(geocodeFetch).not.toHaveBeenCalled();
   });
 });

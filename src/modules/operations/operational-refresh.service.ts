@@ -21,7 +21,7 @@ import {
   confirmedShiprocketAwbCode,
   isValidShiprocketShipmentId,
 } from "../provider/adapters/shiprocket/shiprocket-order-show.parse.js";
-import { requireBookedProviderBooking } from "./operational-context.js";
+import { requireTrackableProviderBooking } from "./operational-context.js";
 import type {
   OperationalRefreshFailureMode,
   OperationalRefreshResult,
@@ -77,8 +77,9 @@ export class OperationalRefreshService {
       });
     }
 
-    const booking = await requireBookedProviderBooking(
+    const booking = await requireTrackableProviderBooking(
       input.deliveryId,
+      delivery.status,
       this.bookingRepo,
     );
 

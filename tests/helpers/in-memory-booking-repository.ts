@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma, ProviderBookingStatus } from "@prisma/client";
+import { Prisma, type ProviderCostAbsorptionDecision } from "@prisma/client";
 import type {
   BookingConfirmResponsePayload,
   ProviderBookingDto,
@@ -7,6 +7,7 @@ import type {
 } from "../../src/modules/booking/booking.types.js";
 import type {
   BookingConfirmIdempotencyRecord,
+  FinalizeBookingInput,
   IBookingRepository,
 } from "../../src/modules/booking/booking.repository.js";
 
@@ -40,9 +41,22 @@ export class InMemoryBookingRepository implements IBookingRepository {
       this.bookings.find(
         (booking) =>
           booking.deliveryId === deliveryId &&
-          (booking.status === "PENDING" || booking.status === "BOOKING"),
+          (booking.status === "PENDING" ||
+            booking.status === "BOOKING" ||
+            booking.status === "PENDING_COST" ||
+            booking.status === "HOLD"),
       ) ?? null
     );
+  }
+
+  async listByAbsorptionDecision(
+    decision: ProviderCostAbsorptionDecision,
+    limit = 50,
+  ): Promise<ProviderBookingDto[]> {
+    return this.bookings
+      .filter((booking) => booking.absorptionDecision === decision)
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .slice(0, limit);
   }
 
   async findLatestBookedByDeliveryId(
@@ -128,6 +142,15 @@ export class InMemoryBookingRepository implements IBookingRepository {
       requestId: input.requestId,
       bookedAt: null,
       failedAt: null,
+      absorptionDecision: null,
+      providerCostVariance: null,
+      absorbedAmount: null,
+      providerCostSource: null,
+      providerCostVerifiedAt: null,
+      statementDebitAmount: null,
+      statementCreditAmount: null,
+      holdReason: null,
+      providerCostAudit: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -135,24 +158,7 @@ export class InMemoryBookingRepository implements IBookingRepository {
     return booking;
   }
 
-  async finalizeBooking(input: {
-    bookingId: string;
-    status: ProviderBookingStatus;
-    providerOrderId?: string | null;
-    providerReference?: string | null;
-    providerStatus?: string | null;
-    bookedAmount?: number | null;
-    bookedCurrency?: string | null;
-    quotedAmount?: number | null;
-    quotedCurrency?: string | null;
-    providerQuoteId?: string | null;
-    quoteSnapshot?: QuoteSnapshot;
-    unknownOutcome?: boolean;
-    failureCode?: string | null;
-    failureMessage?: string | null;
-    bookedAt?: Date | null;
-    failedAt?: Date | null;
-  }): Promise<ProviderBookingDto> {
+  async finalizeBooking(input: FinalizeBookingInput): Promise<ProviderBookingDto> {
     const booking = this.bookings.find((item) => item.id === input.bookingId);
     if (!booking) {
       throw new Error("Booking not found.");
@@ -176,6 +182,33 @@ export class InMemoryBookingRepository implements IBookingRepository {
     booking.failureMessage = input.failureMessage ?? null;
     booking.bookedAt = input.bookedAt ?? null;
     booking.failedAt = input.failedAt ?? null;
+    if (input.absorptionDecision !== undefined) {
+      booking.absorptionDecision = input.absorptionDecision;
+    }
+    if (input.providerCostVariance !== undefined) {
+      booking.providerCostVariance = input.providerCostVariance;
+    }
+    if (input.absorbedAmount !== undefined) {
+      booking.absorbedAmount = input.absorbedAmount;
+    }
+    if (input.providerCostSource !== undefined) {
+      booking.providerCostSource = input.providerCostSource;
+    }
+    if (input.providerCostVerifiedAt !== undefined) {
+      booking.providerCostVerifiedAt = input.providerCostVerifiedAt;
+    }
+    if (input.statementDebitAmount !== undefined) {
+      booking.statementDebitAmount = input.statementDebitAmount;
+    }
+    if (input.statementCreditAmount !== undefined) {
+      booking.statementCreditAmount = input.statementCreditAmount;
+    }
+    if (input.holdReason !== undefined) {
+      booking.holdReason = input.holdReason;
+    }
+    if (input.providerCostAudit !== undefined) {
+      booking.providerCostAudit = input.providerCostAudit;
+    }
     booking.updatedAt = new Date();
     return booking;
   }
@@ -200,7 +233,14 @@ export class InMemoryBookingRepository implements IBookingRepository {
   }): Promise<void> {
     const existing = await this.findConfirmIdempotency(input.customerId, input.key);
     if (existing) {
-      throw new Error("Idempotency key already exists.");
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Unique constraint failed on the fields: (`customerId`,`key`)",
+        {
+          code: "P2002",
+          clientVersion: "test",
+          meta: { target: ["customerId", "key"] },
+        },
+      );
     }
     this.idempotency.push(input);
   }

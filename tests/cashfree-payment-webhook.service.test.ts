@@ -503,4 +503,200 @@ describe("CashfreePaymentWebhookService", () => {
     const updated = await paymentRepo.findRefundById(refund.id);
     expect(updated?.status).toBe("SUCCESS");
   });
+
+  it("treats duplicate refund success webhooks as idempotent", async () => {
+    const orderId = "DOOT-order-refund-dup";
+    const paymentId = await seedPendingPayment(orderId, 100);
+    const handler = buildHandler();
+    const paySigned = signedBody({
+      type: "PAYMENT_SUCCESS_WEBHOOK",
+      data: {
+        order: { order_id: orderId, order_amount: 100, order_currency: "INR" },
+        payment: {
+          cf_payment_id: "cf-pay-dup",
+          payment_status: "SUCCESS",
+          payment_amount: 100,
+        },
+      },
+    });
+    await handler.handle({
+      requestId: randomUUID(),
+      rawBody: paySigned.rawBody,
+      signature: paySigned.signature,
+      timestamp: paySigned.timestamp,
+    });
+
+    const refund = await paymentRepo.createRefund({
+      paymentId,
+      deliveryId: (await paymentRepo.findById(paymentId))!.deliveryId,
+      amount: 100,
+      currency: "INR",
+      idempotencyKey: "refund-dup",
+      status: "PENDING",
+    });
+    await paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "PENDING",
+      gatewayRefundId: "merchantRfDup",
+    });
+
+    const refundSigned = signedBody({
+      type: "REFUND_STATUS_WEBHOOK",
+      data: {
+        order: { order_id: orderId, order_currency: "INR" },
+        refund: {
+          refund_id: "merchantRfDup",
+          refund_status: "SUCCESS",
+          refund_amount: 100,
+          refund_currency: "INR",
+        },
+      },
+    });
+    for (let i = 0; i < 2; i += 1) {
+      await handler.handle({
+        requestId: randomUUID(),
+        rawBody: refundSigned.rawBody,
+        signature: refundSigned.signature,
+        timestamp: refundSigned.timestamp,
+      });
+    }
+
+    const updated = await paymentRepo.findRefundById(refund.id);
+    expect(updated?.status).toBe("SUCCESS");
+    const payment = await paymentRepo.findById(paymentId);
+    expect(payment?.refundedAmount).toBe(100);
+    expect(paymentRepo.ledger.size).toBe(2); // payment credit + refund
+  });
+
+  it("resolves a locally FAILED refund when a later authoritative REFUND_SUCCESS webhook arrives", async () => {
+    const orderId = "DOOT-order-refund-late";
+    const paymentId = await seedPendingPayment(orderId, 80);
+    const handler = buildHandler();
+    const paySigned = signedBody({
+      type: "PAYMENT_SUCCESS_WEBHOOK",
+      data: {
+        order: { order_id: orderId, order_amount: 80, order_currency: "INR" },
+        payment: {
+          cf_payment_id: "cf-pay-late",
+          payment_status: "SUCCESS",
+          payment_amount: 80,
+        },
+      },
+    });
+    await handler.handle({
+      requestId: randomUUID(),
+      rawBody: paySigned.rawBody,
+      signature: paySigned.signature,
+      timestamp: paySigned.timestamp,
+    });
+
+    const refund = await paymentRepo.createRefund({
+      paymentId,
+      deliveryId: (await paymentRepo.findById(paymentId))!.deliveryId,
+      amount: 80,
+      currency: "INR",
+      idempotencyKey: "refund-late",
+      status: "PENDING",
+    });
+    await paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "PENDING",
+      gatewayRefundId: "merchantRfLate",
+    });
+    await paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "FAILED",
+      failureCode: "GATEWAY_OUTCOME_UNKNOWN",
+      processedAt: new Date(),
+    });
+
+    const successSigned = signedBody({
+      type: "REFUND_SUCCESS_WEBHOOK",
+      data: {
+        order: { order_id: orderId },
+        refund: {
+          refund_id: "merchantRfLate",
+          refund_status: "SUCCESS",
+          refund_amount: 80,
+        },
+      },
+    });
+    await handler.handle({
+      requestId: randomUUID(),
+      rawBody: successSigned.rawBody,
+      signature: successSigned.signature,
+      timestamp: successSigned.timestamp,
+    });
+
+    const updated = await paymentRepo.findRefundById(refund.id);
+    expect(updated?.status).toBe("SUCCESS");
+    const payment = await paymentRepo.findById(paymentId);
+    expect(payment?.status).toBe("REFUNDED");
+    expect(payment?.refundedAmount).toBe(80);
+  });
+
+  it("treats duplicate refund failure webhooks as idempotent", async () => {
+    const orderId = "DOOT-order-refund-fail-dup";
+    const paymentId = await seedPendingPayment(orderId, 60);
+    const handler = buildHandler();
+    const paySigned = signedBody({
+      type: "PAYMENT_SUCCESS_WEBHOOK",
+      data: {
+        order: { order_id: orderId, order_amount: 60, order_currency: "INR" },
+        payment: {
+          cf_payment_id: "cf-pay-fail-dup",
+          payment_status: "SUCCESS",
+          payment_amount: 60,
+        },
+      },
+    });
+    await handler.handle({
+      requestId: randomUUID(),
+      rawBody: paySigned.rawBody,
+      signature: paySigned.signature,
+      timestamp: paySigned.timestamp,
+    });
+
+    const refund = await paymentRepo.createRefund({
+      paymentId,
+      deliveryId: (await paymentRepo.findById(paymentId))!.deliveryId,
+      amount: 60,
+      currency: "INR",
+      idempotencyKey: "refund-fail-dup",
+      status: "PENDING",
+    });
+    await paymentRepo.updateRefundStatus({
+      refundId: refund.id,
+      fromStatuses: ["PENDING"],
+      toStatus: "PENDING",
+      gatewayRefundId: "merchantRfFail",
+    });
+
+    const failSigned = signedBody({
+      type: "REFUND_FAILED_WEBHOOK",
+      data: {
+        order: { order_id: orderId },
+        refund: {
+          refund_id: "merchantRfFail",
+          refund_status: "FAILED",
+          refund_amount: 60,
+        },
+      },
+    });
+    for (let i = 0; i < 2; i += 1) {
+      await handler.handle({
+        requestId: randomUUID(),
+        rawBody: failSigned.rawBody,
+        signature: failSigned.signature,
+        timestamp: failSigned.timestamp,
+      });
+    }
+
+    const updated = await paymentRepo.findRefundById(refund.id);
+    expect(updated?.status).toBe("FAILED");
+    expect(await paymentRepo.sumActiveRefundAmounts(paymentId)).toBe(0);
+  });
 });

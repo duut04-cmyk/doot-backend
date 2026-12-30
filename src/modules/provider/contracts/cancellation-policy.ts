@@ -42,14 +42,10 @@ export const cancellationPolicySnapshotSchema = cancellationPolicySchema.extend(
 });
 
 export type CancellationFeeType = z.infer<typeof cancellationFeeTypeSchema>;
-export type CancellationPolicySource = z.infer<
-  typeof cancellationPolicySourceSchema
->;
+export type CancellationPolicySource = z.infer<typeof cancellationPolicySourceSchema>;
 export type CancellationFee = z.infer<typeof cancellationFeeSchema>;
 export type CancellationPolicy = z.infer<typeof cancellationPolicySchema>;
-export type CancellationPolicyRequest = z.infer<
-  typeof cancellationPolicyRequestSchema
->;
+export type CancellationPolicyRequest = z.infer<typeof cancellationPolicyRequestSchema>;
 export type CancellationPolicySnapshot = z.infer<
   typeof cancellationPolicySnapshotSchema
 >;
@@ -76,8 +72,6 @@ export function toCancellationPolicySnapshot(
   };
 }
 
-export function isCancellationPolicyKnown(
-  policy: CancellationPolicy,
-): boolean {
+export function isCancellationPolicyKnown(policy: CancellationPolicy): boolean {
   return policy.policyKnown === true;
 }

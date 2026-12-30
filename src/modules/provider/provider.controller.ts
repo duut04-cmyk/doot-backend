@@ -46,11 +46,7 @@ export class ProviderController {
     private readonly integrationService: ProviderIntegrationService = providerIntegrationService,
   ) {}
 
-  create = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const result = await this.service.createProvider({
         body: req.body as CreateProviderBody,
@@ -62,11 +58,7 @@ export class ProviderController {
     }
   };
 
-  list = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       requireUser(req);
       const result = await this.service.listProviders();
@@ -76,11 +68,7 @@ export class ProviderController {
     }
   };
 
-  getById = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  getById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       requireUser(req);
       const params = req.params as unknown as ProviderIdParams;
@@ -91,11 +79,7 @@ export class ProviderController {
     }
   };
 
-  update = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
+  update = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const params = req.params as unknown as ProviderIdParams;
       const result = await this.service.updateProvider({

@@ -29,8 +29,7 @@ describe("Auth HTTP API", () => {
   it("POST /api/v1/auth/signup returns 201 on success", async () => {
     signup.mockResolvedValue({
       success: true,
-      message:
-        "Account created. Please check your email for the verification code.",
+      message: "Account created. Please check your email for the verification code.",
     });
 
     const response = await request(appWithMockService())

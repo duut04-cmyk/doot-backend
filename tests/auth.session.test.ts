@@ -26,7 +26,7 @@ describe("Auth Part 2 sessions", () => {
 
   beforeEach(() => {
     repository = new InMemoryAuthRepository();
-    mailer = { 
+    mailer = {
       sendVerificationEmail: vi.fn(async () => undefined),
       sendPasswordResetOtpEmail: vi.fn(async () => undefined),
       sendPickupOtpEmail: vi.fn(async () => undefined),
@@ -87,9 +87,7 @@ describe("Auth Part 2 sessions", () => {
       expect(repository.refreshTokens[0].tokenHash).toBe(
         hashRefreshToken(result.data.refreshToken),
       );
-      expect(repository.refreshTokens[0].tokenHash).not.toBe(
-        result.data.refreshToken,
-      );
+      expect(repository.refreshTokens[0].tokenHash).not.toBe(result.data.refreshToken);
       expect(JSON.stringify(repository.refreshTokens)).not.toContain(
         result.data.refreshToken,
       );
@@ -157,7 +155,7 @@ describe("Auth Part 2 sessions", () => {
   });
 
   describe("refresh rotation", () => {
-    it("rotates tokens and rejects reuse of the old refresh token", async () => {
+    it("rotates tokens repeatedly and keeps one active token per family", async () => {
       const { email, password } = await createVerifiedUser();
       const login = await service.login({ email, password });
       const tokenA = login.data.refreshToken;
@@ -168,7 +166,28 @@ describe("Auth Part 2 sessions", () => {
       expect(tokenB).not.toBe(tokenA);
       expect(repository.refreshTokens[0].revokedAt).not.toBeNull();
       expect(repository.refreshTokens[1].revokedAt).toBeNull();
+      expect(repository.refreshTokens[1].familyId).toBe(
+        repository.refreshTokens[0].familyId,
+      );
 
+      const again = await service.refreshSession({ refreshToken: tokenB });
+      expect(again.data.accessToken).toBeTruthy();
+      expect(again.data.refreshToken).not.toBe(tokenB);
+      expect(repository.refreshTokens[1].revokedAt).not.toBeNull();
+      expect(repository.refreshTokens[2].revokedAt).toBeNull();
+    });
+
+    it("detects reuse of a rotated token and revokes the affected token family", async () => {
+      const { email, password } = await createVerifiedUser();
+      const login = await service.login({ email, password });
+      const tokenA = login.data.refreshToken;
+      const refreshed = await service.refreshSession({ refreshToken: tokenA });
+      const tokenB = refreshed.data.refreshToken;
+
+      // Genuine reuse detection applies after the recent-rotation marker expires.
+      for (const rotation of repository.refreshRotations) {
+        rotation.expiresAt = new Date(Date.now() - 1000);
+      }
       await expect(
         service.refreshSession({ refreshToken: tokenA }),
       ).rejects.toMatchObject({
@@ -176,9 +195,111 @@ describe("Auth Part 2 sessions", () => {
         statusCode: 401,
       });
 
-      const again = await service.refreshSession({ refreshToken: tokenB });
-      expect(again.data.accessToken).toBeTruthy();
-      expect(again.data.refreshToken).not.toBe(tokenB);
+      // The whole family (including the rotated descendant) is revoked.
+      expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
+        true,
+      );
+      await expect(
+        service.refreshSession({ refreshToken: tokenB }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.INVALID_REFRESH_TOKEN,
+        statusCode: 401,
+      });
+    });
+
+    it("does not revoke other login families on reuse", async () => {
+      const { email, password } = await createVerifiedUser();
+      const firstLogin = await service.login({ email, password });
+      const secondLogin = await service.login({ email, password });
+      await service.refreshSession({ refreshToken: firstLogin.data.refreshToken });
+      for (const rotation of repository.refreshRotations) {
+        rotation.expiresAt = new Date(Date.now() - 1000);
+      }
+
+      await expect(
+        service.refreshSession({ refreshToken: firstLogin.data.refreshToken }),
+      ).rejects.toMatchObject({ code: ErrorCodes.INVALID_REFRESH_TOKEN });
+
+      const otherFamily = await service.refreshSession({
+        refreshToken: secondLogin.data.refreshToken,
+      });
+      expect(otherFamily.data.refreshToken).toBeTruthy();
+    });
+
+    it("allows only one of concurrent refresh requests and keeps the winner's session alive", async () => {
+      class BarrierAuthRepository extends InMemoryAuthRepository {
+        private arrivals = 0;
+        private openGate!: () => void;
+        private readonly gate = new Promise<void>((resolve) => {
+          this.openGate = resolve;
+        });
+
+        override async findRefreshTokenByHash(tokenHash: string) {
+          const row = await super.findRefreshTokenByHash(tokenHash);
+          if (row && row.revokedAt === null) {
+            this.arrivals += 1;
+            if (this.arrivals >= 2) {
+              this.openGate();
+            }
+            await this.gate;
+          }
+          return row;
+        }
+      }
+
+      repository = new BarrierAuthRepository();
+      service = new AuthService(repository, mailer);
+      const { email, password } = await createVerifiedUser();
+      const login = await service.login({ email, password });
+      const tokenA = login.data.refreshToken;
+
+      const results = await Promise.allSettled([
+        service.refreshSession({ refreshToken: tokenA }),
+        service.refreshSession({ refreshToken: tokenA }),
+      ]);
+      const fulfilled = results.filter(
+        (
+          result,
+        ): result is PromiseFulfilledResult<
+          Awaited<ReturnType<AuthService["refreshSession"]>>
+        > => result.status === "fulfilled",
+      );
+      const rejected = results.filter((result) => result.status === "rejected");
+
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({
+        reason: { code: ErrorCodes.REFRESH_CONCURRENT, statusCode: 409 },
+      });
+
+      // Legitimate concurrency must not revoke the winner's rotated session.
+      const activeTokens = repository.refreshTokens.filter(
+        (token) => token.revokedAt === null,
+      );
+      expect(activeTokens).toHaveLength(1);
+      expect(activeTokens[0]!.tokenHash).toBe(
+        hashRefreshToken(fulfilled[0]!.value.data.refreshToken),
+      );
+
+      const winnerAgain = await service.refreshSession({
+        refreshToken: fulfilled[0]!.value.data.refreshToken,
+      });
+      expect(winnerAgain.data.refreshToken).toBeTruthy();
+
+      // A later sequential replay after the marker expires is genuine reuse
+      // and revokes the whole family (including the latest descendant).
+      for (const rotation of repository.refreshRotations) {
+        rotation.expiresAt = new Date(Date.now() - 1000);
+      }
+      await expect(
+        service.refreshSession({ refreshToken: tokenA }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.INVALID_REFRESH_TOKEN,
+        statusCode: 401,
+      });
+      expect(repository.refreshTokens.every((token) => token.revokedAt !== null)).toBe(
+        true,
+      );
     });
 
     it("rejects expired, revoked, and random refresh tokens", async () => {
@@ -265,11 +386,8 @@ describe("Auth Part 2 sessions", () => {
       expect((await request(app).get("/api/v1/auth/me")).status).toBe(401);
 
       expect(
-        (
-          await request(app)
-            .get("/api/v1/auth/me")
-            .set("Authorization", "Token abc")
-        ).status,
+        (await request(app).get("/api/v1/auth/me").set("Authorization", "Token abc"))
+          .status,
       ).toBe(401);
 
       expect(

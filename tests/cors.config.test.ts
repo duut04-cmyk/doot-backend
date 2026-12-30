@@ -5,6 +5,7 @@ import cors from "cors";
 import {
   createCorsOriginCallback,
   DEFAULT_DEV_CORS_ORIGINS,
+  isValidCorsOrigin,
   resolveCorsAllowedOrigins,
 } from "../src/config/cors.config.js";
 import { createApp } from "../src/app.js";
@@ -24,6 +25,28 @@ describe("resolveCorsAllowedOrigins", () => {
 
   it("returns empty when both unset", () => {
     expect(resolveCorsAllowedOrigins(undefined, undefined)).toEqual([]);
+  });
+});
+
+describe("isValidCorsOrigin", () => {
+  it("accepts exact http/https origins with optional port", () => {
+    expect(isValidCorsOrigin("https://app.example.com")).toBe(true);
+    expect(isValidCorsOrigin("http://localhost:3000")).toBe(true);
+  });
+
+  it.each([
+    "https://app.example.com/",
+    "https://app.example.com/path",
+    "https://app.example.com?x=1",
+    "https://app.example.com#fragment",
+    "https://user:pass@app.example.com",
+    "ftp://app.example.com",
+    "https://*.example.com",
+    "*",
+    "",
+    undefined,
+  ])("rejects non-exact or unsafe origin %s", (value) => {
+    expect(isValidCorsOrigin(value)).toBe(false);
   });
 });
 
@@ -129,6 +152,7 @@ describe("createApp CORS integration", () => {
 
     const trusted = await request(app).get("/health").set("Origin", allowed);
     expect(trusted.headers["access-control-allow-origin"]).toBe(allowed);
+    expect(trusted.headers["access-control-expose-headers"]).toContain("Retry-After");
 
     const rejected = await request(app)
       .get("/health")

@@ -98,26 +98,62 @@ export class PaymentWebhookService {
     }
 
     if (refund.status === "SUCCESS") {
+      // Duplicate success webhook — idempotent no-op.
       return;
     }
 
     if (input.event.eventType === "REFUND_SUCCESS") {
-      await this.payments.markRefundSuccessful({
-        refundId: refund.id,
-        gatewayRefundId: refund.gatewayRefundId ?? gatewayRefundId,
-        gatewayRefundReference:
-          refund.gatewayRefundReference ??
-          (gatewayRefundId !== refund.gatewayRefundId ? gatewayRefundId : null),
-      });
+      // The gateway is authoritative: a success may arrive after a local
+      // FAILED (e.g. a timeout was misread as a failure, then retried).
+      const lateSuccessAfterFailure = refund.status === "FAILED";
+      try {
+        await this.payments.markRefundSuccessful({
+          refundId: refund.id,
+          gatewayRefundId: refund.gatewayRefundId ?? gatewayRefundId,
+          gatewayRefundReference:
+            refund.gatewayRefundReference ??
+            (gatewayRefundId !== refund.gatewayRefundId ? gatewayRefundId : null),
+          allowFromFailed: lateSuccessAfterFailure,
+        });
+      } catch (error) {
+        // A late success that would exceed the paid amount means another
+        // refund already consumed the capacity. Alert loudly, but acknowledge
+        // the webhook so Cashfree does not retry forever.
+        if (
+          lateSuccessAfterFailure &&
+          error instanceof AppError &&
+          error.code === ErrorCodes.REFUND_EXCEEDS_PAID
+        ) {
+          logger.error(
+            {
+              requestId: input.requestId,
+              paymentId: input.paymentId,
+              refundId: refund.id,
+              gatewayRefundId,
+            },
+            "refund_late_success_exceeds_paid_amount_reconciliation_required",
+          );
+          await this.payments.recordRefundReconciliationConflict({
+            refundId: refund.id,
+            failureCode: "LATE_SUCCESS_EXCEEDS_PAID_AMOUNT",
+            failureMessage:
+              "Gateway reported success after a local failure but the refund would exceed the paid amount. Manual reconciliation required.",
+          });
+          return;
+        }
+        throw error;
+      }
       return;
     }
 
     if (refund.status === "FAILED") {
+      // Duplicate failure webhook — idempotent no-op.
       return;
     }
 
     await this.payments.markRefundFailed({
       refundId: refund.id,
+      failureCode: "GATEWAY_REFUND_FAILED",
       reason: input.event.failureMessage ?? "Refund failed via webhook.",
     });
   }

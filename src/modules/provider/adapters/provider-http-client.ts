@@ -1,16 +1,11 @@
 import { logger } from "../../../config/logger.js";
 import { ProviderAdapterError } from "../contracts/provider-error.js";
+import { providerApiCallService } from "../provider-api-call.service.js";
+import { redactProviderHttpHeaders } from "./provider-api-redaction.js";
 import type { AdapterOperation } from "./provider-adapter.types.js";
 import type { ProviderRuntimeConfig } from "./provider-config.types.js";
 import type { ShiprocketLiveLifecycleHttpExchangeOutcome } from "./shiprocket/shiprocket-live-lifecycle-artifacts.js";
-
-const REDACTED_HEADER_NAMES = new Set([
-  "authorization",
-  "x-api-key",
-  "api-key",
-  "x-auth-token",
-  "x-dv-auth-token",
-]);
+import { extractIdsFromHttpBodies } from "./provider-api-extract-ids.js";
 
 type FetchFn = typeof fetch;
 
@@ -86,6 +81,48 @@ export class ProviderHttpClient {
         errorCategory: payload.errorCategory,
         safeErrorMessage: payload.safeErrorMessage,
       });
+
+      const auditResult = await providerApiCallService.persist({
+        providerCode: input.config.providerCode,
+        operation: input.operation,
+        httpMethod: input.request.method,
+        endpointPath: input.request.path,
+        requestBody: input.request.body ?? null,
+        responseBody: payload.responseBody,
+        httpStatus: payload.status,
+        outcome: payload.outcome,
+        durationMs: payload.durationMs,
+        correlationId: input.requestId,
+        errorCategory: payload.errorCategory,
+        safeErrorMessage: payload.safeErrorMessage,
+      });
+
+      const providerSideEffects: AdapterOperation[] = [
+        "createBooking",
+        "cancelBooking",
+      ];
+      if (
+        !auditResult.persisted &&
+        providerSideEffects.includes(input.operation) &&
+        payload.outcome === "success"
+      ) {
+        const extracted = extractIdsFromHttpBodies({
+          requestBody: input.request.body,
+          responseBody: payload.responseBody,
+        });
+        throw new ProviderAdapterError({
+          providerCode: input.config.providerCode,
+          operation: input.operation,
+          category: "PROVIDER_UNKNOWN_ERROR",
+          safeMessage:
+            "Provider operation may have succeeded but PostgreSQL audit persistence failed. Reconcile provider state before retrying.",
+          retryable: false,
+          requestId: input.requestId,
+          providerErrorCode: extracted.providerOrderId
+            ? `AUDIT_PERSIST_FAILED:${extracted.providerOrderId}`
+            : "AUDIT_PERSIST_FAILED",
+        });
+      }
     };
 
     try {
@@ -298,7 +335,7 @@ async function recordShiprocketLiveLifecycleExchange(input: {
     config: input.config,
     request: input.request,
     requestId: "lifecycle-artifact",
-    sanitizedHeaders: redactProviderHeaders(input.headers),
+    sanitizedHeaders: redactProviderHttpHeaders(input.headers),
     status: input.status,
     requestBody: input.requestBody,
     responseBody: input.responseBody,
@@ -309,14 +346,6 @@ async function recordShiprocketLiveLifecycleExchange(input: {
   });
 }
 
-export function redactProviderHeaders(
-  headers: Record<string, string>,
-): Record<string, string> {
-  const redacted: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    redacted[key] = REDACTED_HEADER_NAMES.has(key.toLowerCase()) ? "[REDACTED]" : value;
-  }
-  return redacted;
-}
+export { redactProviderHttpHeaders as redactProviderHeaders } from "./provider-api-redaction.js";
 
 export const providerHttpClient = new ProviderHttpClient();

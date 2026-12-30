@@ -4,7 +4,16 @@
  */
 import { randomUUID } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { PaymentGateway } from "../src/modules/payment/gateways/payment-gateway.interface.js";
 import { tryPostgresConcurrencyTestDatabaseUrl } from "./helpers/postgres-concurrency-test-database.js";
 
@@ -46,6 +55,7 @@ describePg("Payment PostgreSQL concurrency (integration)", () => {
   let paymentRepo: InstanceType<typeof PrismaPaymentRepository>;
   let paymentId: string;
   let deliveryId: string;
+  let userId: string;
 
   beforeAll(async () => {
     const dbMod = await import("../src/config/database.js");
@@ -83,6 +93,18 @@ describePg("Payment PostgreSQL concurrency (integration)", () => {
     await disconnectDatabase?.();
   });
 
+  afterEach(async () => {
+    if (!prisma || !paymentId) {
+      return;
+    }
+    await prisma.refund.deleteMany({ where: { paymentId } });
+    await prisma.ledgerEntry.deleteMany({ where: { paymentId } });
+    await prisma.paymentAttempt.deleteMany({ where: { paymentId } });
+    await prisma.payment.deleteMany({ where: { id: paymentId } });
+    await prisma.delivery.deleteMany({ where: { id: deliveryId } });
+    await prisma.user.deleteMany({ where: { id: userId } });
+  });
+
   beforeEach(async () => {
     gatewayMocks.createRefund.mockReset();
     gatewayMocks.createRefund.mockResolvedValue({
@@ -90,13 +112,6 @@ describePg("Payment PostgreSQL concurrency (integration)", () => {
       gatewayRefundReference: "cf-mock",
       status: "PENDING",
     });
-
-    await prisma.refund.deleteMany();
-    await prisma.ledgerEntry.deleteMany();
-    await prisma.paymentAttempt.deleteMany();
-    await prisma.payment.deleteMany();
-    await prisma.delivery.deleteMany();
-    await prisma.user.deleteMany();
 
     const suffix = randomUUID();
     const user = await prisma.user.create({
@@ -106,6 +121,7 @@ describePg("Payment PostgreSQL concurrency (integration)", () => {
         role: "CUSTOMER",
       },
     });
+    userId = user.id;
     const delivery = await prisma.delivery.create({
       data: {
         reference: `PG-${suffix}`,
