@@ -1,6 +1,7 @@
 import {
   resolveWaitlistPromotionPeriodIst,
   WAITLIST_POLICY_COPY,
+  WAITLIST_PROMOTION_OFFER_EXPLANATION,
 } from "../../../modules/waitlist/waitlist.copy.js";
 
 export type WaitlistCampaignEmailContent = {
@@ -12,7 +13,7 @@ export type WaitlistCampaignEmailContent = {
 /**
  * Launch announcement email. Admin-provided campaign subject/body are treated
  * as plain text and HTML-escaped; fixed copy is limited to approved launch and
- * promotion facts (no extra discounts, benefits, or links).
+ * promotion facts (no extra discounts beyond the approved offer, benefits, or links).
  */
 export function buildWaitlistCampaignEmail(input: {
   appName: string;
@@ -36,8 +37,9 @@ export function buildWaitlistCampaignEmail(input: {
     "",
     normalizedBody,
     "",
-    `Application launch date: ${policy.launchDate} (${policy.launchDateTimeIst})`,
-    `Eligible waitlist promotion: ${policy.promotionFeePercent}% platform fee for ${promotionPeriodIst}.`,
+    `Application launch date: ${policy.launchDate}`,
+    `Waitlist promotion: ${WAITLIST_PROMOTION_OFFER_EXPLANATION}`,
+    `Promotion period: ${promotionPeriodIst}.`,
     `Regular fee: ${policy.regularFeeDescription} applies when the promotion does not apply.`,
     `Taxes: ${policy.gstDescription}.`,
     "",
@@ -66,8 +68,9 @@ export function buildWaitlistCampaignEmail(input: {
                 <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Hello,</p>
                 <p style="margin:0 0 20px;font-size:15px;line-height:1.6;">${escapedBodyHtml}</p>
                 <div style="margin:0 0 20px;padding:16px;border-radius:6px;background:#fff7ed;">
-                  <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Application launch date:</strong> ${policy.launchDate} (${policy.launchDateTimeIst})</p>
-                  <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Eligible waitlist promotion:</strong> ${policy.promotionFeePercent}% platform fee for ${promotionPeriodIst}.</p>
+                  <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Application launch date:</strong> ${policy.launchDate}</p>
+                  <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Waitlist promotion:</strong> ${escapeHtml(WAITLIST_PROMOTION_OFFER_EXPLANATION)}</p>
+                  <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Promotion period:</strong> ${escapeHtml(promotionPeriodIst)}.</p>
                   <p style="margin:0 0 8px;font-size:15px;line-height:1.5;"><strong>Regular fee:</strong> ${policy.regularFeeDescription} applies when the promotion does not apply.</p>
                   <p style="margin:0;font-size:15px;line-height:1.5;"><strong>Taxes:</strong> ${policy.gstDescription}.</p>
                 </div>

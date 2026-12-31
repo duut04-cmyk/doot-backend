@@ -355,13 +355,10 @@ export class WaitlistCampaignService {
   }
 
   private campaignNotYetLaunchedError(): AppError {
-    return new AppError(
-      "Launch campaigns cannot be started before January 13, 2027, 00:00:00 IST.",
-      {
-        statusCode: 409,
-        code: ErrorCodes.WAITLIST_CAMPAIGN_NOT_YET_LAUNCHED,
-      },
-    );
+    return new AppError("Launch campaigns cannot be started before January 13, 2027.", {
+      statusCode: 409,
+      code: ErrorCodes.WAITLIST_CAMPAIGN_NOT_YET_LAUNCHED,
+    });
   }
 
   async listCampaigns(query: WaitlistPaginationQuery): Promise<{
