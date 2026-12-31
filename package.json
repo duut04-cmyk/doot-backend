@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
+    "build:deploy": "prisma generate && tsc -p tsconfig.json && prisma migrate deploy",
+    "db:migrate": "prisma migrate deploy",
     "postinstall": "prisma generate",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",

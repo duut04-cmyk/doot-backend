@@ -49,7 +49,9 @@ Required to start the HTTP server today:
 
 See `docs/phase27-production-operations-and-release-runbook.md` for the full production checklist, environment/secret-manager requirements, migration/backup runbook, monitoring, incident/rollback procedures, and release-approval gates.
 
-Phase 24+ waitlist delivery is direct: confirmation emails are attempted after the registration transaction commits; campaign start/retry delivers immediately from an authenticated admin request; there is no confirmation-email worker, campaign worker, or operational-polling worker. Runtime registration/confirmation-email toggles are persisted Admin controls (`PlatformRuntimeSetting`), while `WAITLIST_LAUNCH_ENABLED` is the deployment launch gate. Production requirements include `DATABASE_URL`, `DIRECT_URL` (migrations), `RESEND_API_KEY`, `EMAIL_FROM` or `RESEND_FROM_EMAIL`, exact HTTPS `FRONTEND_URL`/`ADMIN_FRONTEND_URL`, and `WAITLIST_LAUNCH_ENABLED=true` only after approval. Run `prisma migrate deploy` (38 migrations) through an approved migration role; the server never auto-migrates.
+Phase 24+ waitlist delivery is direct: confirmation emails are attempted after the registration transaction commits; campaign start/retry delivers immediately from an authenticated admin request; there is no confirmation-email worker, campaign worker, or operational-polling worker. Runtime registration/confirmation-email toggles are persisted Admin controls (`PlatformRuntimeSetting`), while `WAITLIST_LAUNCH_ENABLED` is the deployment launch gate. Production requirements include `DATABASE_URL`, `DIRECT_URL` (migrations), `RESEND_API_KEY`, `EMAIL_FROM` or `RESEND_FROM_EMAIL`, exact HTTPS `FRONTEND_URL`/`ADMIN_FRONTEND_URL`, and `WAITLIST_LAUNCH_ENABLED=true` only after approval.
+
+For deployments, run migrations automatically before rollout using the Render **Pre-Deploy Command** (`npm run db:migrate`) or Build Command (`npm run build:deploy`). `prisma migrate deploy` is idempotent, checks `_prisma_migrations`, and applies only pending migrations through `DIRECT_URL`; a failed migration aborts the build/deploy. The running server process itself never auto-migrates, and local `npm run build` remains database-free for local/CI/commit hooks. `db:migrate` and `build:deploy` require production `DATABASE_URL` and `DIRECT_URL` and an approved migration role; back up the database before the first migration rollout.
 
 The server **refuses to start** in production when development-only settings are active. Configure real integrations instead of `.env.example` defaults.
 
@@ -84,9 +86,11 @@ Local development uses the isolated loopback PostgreSQL database `doot_pg_concur
 
 Do not log these values. In production/staging the HTTP server starts even if the database is unavailable and connects lazily when features need Prisma; in development startup checks the local loopback auth schema as described above.
 
-Apply auth schema migrations after credentials are valid (manually, through the approved environment process; the server never auto-migrates):
+Apply migrations after credentials are valid through the approved environment process (the running server never auto-migrates; deploy automation can use `npm run db:migrate` or `npm run build:deploy`):
 
 ```bash
+npm run db:migrate
+# or directly:
 npx prisma migrate deploy
 # or during local development:
 npx prisma migrate dev
