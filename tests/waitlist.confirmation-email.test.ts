@@ -63,13 +63,21 @@ describe("Waitlist confirmation email template", () => {
       expect(body).toContain("Your registration has been successfully received");
       expect(body).toContain("We'll keep you informed as we get closer to launch.");
       expect(body).toContain("January 13, 2027");
-      expect(body).toContain("January 13, 2027, 00:00:00 IST");
+      expect(body).not.toContain("00:00:00");
+      expect(body).not.toContain("23:59:59");
       expect(body).not.toContain(".000 IST");
       expect(body).toContain("qualifies for the Waitlist launch promotion");
       expect(body).toContain(
-        "reduced 5% platform fee on eligible bookings during the promotion period",
+        "Save 50% on platform fees — pay 5% instead of 10% for your first three months!",
       );
-      expect(body).toContain("not a discount on the entire booking amount");
+      expect(body).toContain(
+        "This exclusive introductory offer gives you a 5% platform fee during the promotional period.",
+      );
+      expect(body).not.toContain("5% OFF platform fees");
+      expect(body).not.toContain("5% discount on the platform fees");
+      expect(body).not.toContain("reduced 5% platform fee");
+      expect(body).not.toContain("on eligible bookings");
+      expect(body).not.toContain("not a discount on the entire booking amount");
       expect(body).toContain("January 13, 2027 through April 12, 2027 inclusive IST");
       expect(body).toContain("runtime-configured platform fee (default 10%)");
       expect(body).toContain("18% GST on the provider quote plus platform fee");
@@ -201,7 +209,8 @@ describe("Waitlist confirmation email template", () => {
         "runtime-configured platform fee (default 10%) applies to bookings from this registration.",
       );
       expect(body).toContain("January 13, 2027");
-      expect(body).toContain("January 13, 2027, 00:00:00 IST");
+      expect(body).not.toContain("00:00:00");
+      expect(body).not.toContain("23:59:59");
       expect(body).toContain("18% GST on the provider quote plus platform fee");
       expect(body).toContain(
         "calculated on the provider quote, not the final payable amount",
@@ -234,7 +243,8 @@ describe("Waitlist confirmation email template", () => {
         "Your delivery quote will show the platform fee that applies to your booking.",
       );
       expect(body).toContain("January 13, 2027");
-      expect(body).toContain("January 13, 2027, 00:00:00 IST");
+      expect(body).not.toContain("00:00:00");
+      expect(body).not.toContain("23:59:59");
       expect(body).toContain("18% GST on the provider quote plus platform fee");
       expect(body).toContain(
         "calculated on the provider quote, not the final payable amount",

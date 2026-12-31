@@ -532,7 +532,7 @@ export const waitlistAdminSwaggerPaths = {
       tags: ["Admin Waitlist"],
       summary: "Start a launch campaign",
       description:
-        "Requires ADMIN role. Blocked with 409 WAITLIST_CAMPAIGN_NOT_YET_LAUNCHED before January 13, 2027, 00:00:00 IST (inclusive launch instant) with no campaign or recipient mutation. At/after launch, transactionally claims a QUEUED campaign and snapshots recipients under the approved audience policy: status=REGISTERED, eligibilityStatus=ELIGIBLE, and registration at/before cutoff; unsubscribed and ineligible registrations are excluded. Recipient emails are snapshotted. The admin request then delivers eligible recipients immediately through the configured provider on the request path without a background worker; failed recipients remain FAILED for explicit admin retry. Zero-recipient campaigns finish as COMPLETED. Repeating start returns a safe existing-state response without duplicating recipients or resending.",
+        "Requires ADMIN role. Blocked with 409 WAITLIST_CAMPAIGN_NOT_YET_LAUNCHED before January 13, 2027 (inclusive launch instant) with no campaign or recipient mutation. At/after launch, transactionally claims a QUEUED campaign and snapshots recipients under the approved audience policy: status=REGISTERED, eligibilityStatus=ELIGIBLE, and registration at/before cutoff; unsubscribed and ineligible registrations are excluded. Recipient emails are snapshotted. The admin request then delivers eligible recipients immediately through the configured provider on the request path without a background worker; failed recipients remain FAILED for explicit admin retry. Zero-recipient campaigns finish as COMPLETED. Repeating start returns a safe existing-state response without duplicating recipients or resending.",
       security: adminSecurity,
       parameters: [
         {
@@ -583,9 +583,7 @@ export const waitlistAdminSwaggerPaths = {
         401: errorResponse("Unauthorized"),
         403: errorResponse("Forbidden — ADMIN role required"),
         404: errorResponse("Campaign not found"),
-        409: errorResponse(
-          "Campaign start blocked before January 13, 2027, 00:00:00 IST",
-        ),
+        409: errorResponse("Campaign start blocked before January 13, 2027"),
       },
     },
   },

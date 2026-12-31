@@ -11,31 +11,12 @@ import {
   WAITLIST_TIME_ZONE,
 } from "./waitlist.constants.js";
 
-const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: WAITLIST_TIME_ZONE,
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
-
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: WAITLIST_TIME_ZONE,
   year: "numeric",
   month: "long",
   day: "numeric",
 });
-
-function formatIstDateTime(iso: string): string {
-  const date = new Date(iso);
-  const parts = Object.fromEntries(
-    dateTimeFormatter.formatToParts(date).map((part) => [part.type, part.value]),
-  );
-  return `${parts.month} ${parts.day}, ${parts.year}, ${parts.hour}:${parts.minute}:${parts.second} IST`;
-}
 
 function formatIstDate(iso: string): string {
   const date = new Date(iso);
@@ -87,15 +68,22 @@ export function resolveWaitlistPromotionPeriodIst(
 
 export const WAITLIST_POLICY_COPY = {
   launchDate: formatIstDate(WAITLIST_LAUNCH_AT_ISO),
-  launchDateTimeIst: formatIstDateTime(WAITLIST_LAUNCH_AT_ISO),
+  launchDateTimeIst: formatIstDate(WAITLIST_LAUNCH_AT_ISO),
   promotionPeriodIst: resolveWaitlistPromotionPeriodIst(),
-  registrationCutoffDateTimeIst: formatIstDateTime(WAITLIST_REGISTRATION_CUTOFF_AT_ISO),
+  registrationCutoffDateTimeIst: formatIstDate(WAITLIST_REGISTRATION_CUTOFF_AT_ISO),
   promotionFeePercent: WAITLIST_PROMOTION_PLATFORM_FEE_PERCENT,
   regularFeeDefaultPercent: DEFAULT_PLATFORM_SERVICE_FEE_PERCENT,
   regularFeeDescription: `runtime-configured platform fee (default ${DEFAULT_PLATFORM_SERVICE_FEE_PERCENT}%)`,
   gstPercent: GST_PERCENT,
   gstDescription: `${GST_PERCENT}% GST on the provider quote plus platform fee`,
 } as const;
+
+/** Approved customer-facing promotional offer wording (messaging only). */
+export const WAITLIST_PROMOTION_OFFER_HEADLINE =
+  "Save 50% on platform fees — pay 5% instead of 10% for your first three months!";
+export const WAITLIST_PROMOTION_OFFER_DETAIL =
+  "This exclusive introductory offer gives you a 5% platform fee during the promotional period.";
+export const WAITLIST_PROMOTION_OFFER_EXPLANATION = `${WAITLIST_PROMOTION_OFFER_HEADLINE} ${WAITLIST_PROMOTION_OFFER_DETAIL}`;
 
 export function getWaitlistPublicPolicy() {
   return {

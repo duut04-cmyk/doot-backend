@@ -48,7 +48,7 @@ export const waitlistSwaggerPaths = {
       tags: ["Waitlist"],
       summary: "Join the launch waitlist",
       description:
-        "Public endpoint (no authentication required). Persists and commits a normalized waitlist registration before the inclusive cutoff (January 12, 2027, 23:59:59 IST), then attempts one direct synchronous confirmation-email delivery through the existing Resend integration without holding a database transaction open during the network call. The response separates registration success from the email outcome (ACCEPTED, FAILED, or RECONCILIATION_REQUIRED). Duplicate normalized emails return the generic ALREADY_REGISTERED/NOT_SENT response without creating another registration or triggering another email. Client-supplied eligibility, timestamps, promotion windows, fee fields, and identity are ignored.",
+        "Public endpoint (no authentication required). Persists and commits a normalized waitlist registration before the inclusive cutoff (January 12, 2027), then attempts one direct synchronous confirmation-email delivery through the existing Resend integration without holding a database transaction open during the network call. The response separates registration success from the email outcome (ACCEPTED, FAILED, or RECONCILIATION_REQUIRED). Duplicate normalized emails return the generic ALREADY_REGISTERED/NOT_SENT response without creating another registration or triggering another email. Client-supplied eligibility, timestamps, promotion windows, fee fields, and identity are ignored.",
       requestBody: {
         required: true,
         content: {
@@ -133,7 +133,7 @@ export const waitlistSwaggerPaths = {
       tags: ["Waitlist"],
       summary: "Get canonical waitlist launch policy",
       description:
-        "Public endpoint (no authentication required). Returns the canonical machine-readable policy instants and display strings for launch, registration cutoff, promotional period, platform fee defaults, and GST. Launch: January 13, 2027, 00:00:00 IST. Registration cutoff: January 12, 2027, 23:59:59 IST. Promotional period: January 13, 2027 through April 12, 2027 inclusive IST.",
+        "Public endpoint (no authentication required). Returns the canonical machine-readable policy instants and display strings for launch, registration cutoff, promotional period, platform fee defaults, and GST. Launch: January 13, 2027. Registration cutoff: January 12, 2027. Promotional period: January 13, 2027 through April 12, 2027 inclusive IST.",
       responses: {
         200: {
           description: "Canonical waitlist launch policy",
@@ -182,11 +182,11 @@ export const waitlistSwaggerPaths = {
                           },
                           launchDateTimeIst: {
                             type: "string",
-                            example: "January 13, 2027, 00:00:00 IST",
+                            example: "January 13, 2027",
                           },
                           cutoffDateTimeIst: {
                             type: "string",
-                            example: "January 12, 2027, 23:59:59 IST",
+                            example: "January 12, 2027",
                           },
                           promotionPeriodIst: {
                             type: "string",

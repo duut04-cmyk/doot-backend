@@ -45,7 +45,19 @@ describe("Launch campaign email template", () => {
       expect(body).toContain("We are launching soon.");
       expect(body).toContain("Thank you for being on the waitlist.");
       expect(body).toContain("January 13, 2027");
-      expect(body).toContain("5% platform fee");
+      expect(body).not.toContain("00:00:00");
+      expect(body).not.toContain("January 13, 2027 (January 13, 2027)");
+      expect(body).toContain(
+        "Save 50% on platform fees — pay 5% instead of 10% for your first three months!",
+      );
+      expect(body).toContain(
+        "This exclusive introductory offer gives you a 5% platform fee during the promotional period.",
+      );
+      expect(body).not.toContain("5% OFF platform fees");
+      expect(body).not.toContain("5% discount on the platform fees");
+      expect(body).not.toContain("reduced 5% platform fee");
+      expect(body).not.toContain("on eligible bookings");
+      expect(body).not.toContain("not a discount on the entire booking amount");
       expect(body).toContain("January 13, 2027 through April 12, 2027 inclusive IST");
       expect(body).toContain("runtime-configured platform fee (default 10%)");
       expect(body).toContain("18% GST on the provider quote plus platform fee");
@@ -54,7 +66,7 @@ describe("Launch campaign email template", () => {
     expect(content.text).toContain("Doot");
     expect(content.html).toContain("<!DOCTYPE html>");
     expect(content.html).toContain("Launch Announcement");
-    expect(content.html).not.toMatch(/discount|guarantee|free/i);
+    expect(content.html).not.toMatch(/\bfree\b|guarantee|discount/i);
   });
 
   it("uses the stored historical promotion window for historical campaign recipients", () => {
