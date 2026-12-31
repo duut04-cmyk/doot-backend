@@ -2,6 +2,7 @@ import type { WaitlistEligibilityStatus } from "@prisma/client";
 import {
   resolveWaitlistPromotionPeriodIst,
   WAITLIST_POLICY_COPY,
+  WAITLIST_PROMOTION_OFFER_EXPLANATION,
 } from "../../../modules/waitlist/waitlist.copy.js";
 
 export type WaitlistConfirmationEmailContent = {
@@ -39,7 +40,7 @@ function resolveConfirmationPolicyCopy(
         label: "Waitlist launch promotion",
         paragraphs: [
           "Your registration qualifies for the Waitlist launch promotion.",
-          `You qualify for a reduced ${policy.promotionFeePercent}% platform fee on eligible bookings during the promotion period. This ${policy.promotionFeePercent}% is the platform fee, not a discount on the entire booking amount.`,
+          WAITLIST_PROMOTION_OFFER_EXPLANATION,
         ],
         details: [
           { label: "Promotion period", value: `${promotionPeriodIst}.` },
@@ -172,7 +173,7 @@ export function buildWaitlistConfirmationEmail(input: {
     "We'll keep you informed as we get closer to launch.",
     "",
     "LAUNCH DETAILS",
-    `${appName} launches ${policy.launchDate} (${policy.launchDateTimeIst}).`,
+    `${appName} launches ${policy.launchDate}.`,
     `${policyCopy.label}:`,
     ...policyCopy.paragraphs,
     ...policyCopy.details.map((detail) => `- ${detail.label}: ${detail.value}`),
@@ -313,8 +314,7 @@ export function buildWaitlistConfirmationEmail(input: {
                   <tr>
                     <td style="padding:24px 24px 20px 24px;">
                       <p style="margin:0 0 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11px;line-height:15px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#A83A00;">Save the date</p>
-                      <p class="launch-date" style="margin:0 0 4px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:34px;line-height:40px;font-weight:800;letter-spacing:-0.03em;color:#171717;">${escapeHtml(policy.launchDate)}</p>
-                      <p style="margin:0 0 15px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;font-weight:600;color:#5B6470;">${escapeHtml(policy.launchDateTimeIst)}</p>
+                      <p class="launch-date" style="margin:0 0 16px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:34px;line-height:40px;font-weight:800;letter-spacing:-0.03em;color:#171717;">${escapeHtml(policy.launchDate)}</p>
                       <p style="margin:0 0 16px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:23px;color:#3F464E;">${escapeHtml(appName)} launches ${escapeHtml(policy.launchDate)}. We'll share further launch updates with you along the way.</p>
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;border-collapse:collapse;">
                         <tr>

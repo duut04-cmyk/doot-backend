@@ -33,8 +33,8 @@ describe("Public waitlist policy endpoint", () => {
         gstPercent: 18,
         display: {
           launchDate: "January 13, 2027",
-          launchDateTimeIst: "January 13, 2027, 00:00:00 IST",
-          cutoffDateTimeIst: "January 12, 2027, 23:59:59 IST",
+          launchDateTimeIst: "January 13, 2027",
+          cutoffDateTimeIst: "January 12, 2027",
           promotionPeriodIst: "January 13, 2027 through April 12, 2027 inclusive IST",
         },
       },
